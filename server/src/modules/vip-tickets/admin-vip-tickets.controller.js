@@ -377,7 +377,7 @@ export async function listAdminVipTickets(req, res) {
  *
  * Updates the service-processing status of an institution's VIP service order.
  * - STAFF: Can only update services belonging to their assigned institution.
- *   Allowed forward transitions: PENDING -> IN_PROGRESS -> COMPLETED.
+ *   Allowed forward transitions: PENDING -> IN_PROGRESS -> COMPLETED, or PENDING -> COMPLETED.
  * - SUPER_ADMIN: Can update any institution's service, with corrective override.
  * - OPERATOR: Disallowed from updating service processing status (403).
  */
@@ -489,11 +489,12 @@ export async function updateVipTicketServiceStatus(req, res) {
 
         const isValidTransition =
           (currentDbStatus === "PENDING" && targetDbStatus === "IN_PROGRESS") ||
-          (currentDbStatus === "IN_PROGRESS" && targetDbStatus === "COMPLETED");
+          (currentDbStatus === "IN_PROGRESS" && targetDbStatus === "COMPLETED") ||
+          (currentDbStatus === "PENDING" && targetDbStatus === "COMPLETED");
 
         if (!isValidTransition) {
           return res.status(400).json({
-            error: `Invalid status transition from '${serializeStatus(currentDbStatus)}' to '${serializeStatus(targetDbStatus)}'. Staff can only advance status forward: 'pending' -> 'in-progress' -> 'completed'.`,
+            error: `Invalid status transition from '${serializeStatus(currentDbStatus)}' to '${serializeStatus(targetDbStatus)}'. Staff can only advance status forward: 'pending' -> 'in-progress' -> 'completed', or 'pending' -> 'completed'.`,
           });
         }
       }
@@ -531,6 +532,9 @@ export async function updateVipTicketServiceStatus(req, res) {
         }
         if (targetDbStatus === "COMPLETED") {
           updateData.completedAt = now;
+          if (!ts.servedAt) {
+            updateData.servedAt = now;
+          }
         }
 
         await tx.vip_ticket_services.update({
@@ -571,6 +575,9 @@ export async function updateVipTicketServiceStatus(req, res) {
       }
       if (aggregateStatus === "COMPLETED") {
         ticketUpdateData.completedAt = now;
+        if (!ticket.servedAt) {
+          ticketUpdateData.servedAt = now;
+        }
       }
 
       await tx.vip_tickets.update({

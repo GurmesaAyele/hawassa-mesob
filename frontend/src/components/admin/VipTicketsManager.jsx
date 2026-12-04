@@ -34,7 +34,7 @@ function formatDate(value) {
 }
 
 export default function VipTicketsManager({ currentUser, institutions = [] }) {
-  const [filter, setFilter] = useState("all");
+  const [filter, setFilter] = useState("pending");
   const [institutionFilter, setInstitutionFilter] = useState("all");
   const [tickets, setTickets] = useState([]);
   const [counts, setCounts] = useState({ pending: 0, "in-progress": 0, completed: 0 });
@@ -46,6 +46,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const [updatingKey, setUpdatingKey] = useState(null);
   const [selectedTicketHistory, setSelectedTicketHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [selectedTicketDetails, setSelectedTicketDetails] = useState(null);
 
   const isSuperAdmin = currentUser?.role === "SUPER_ADMIN";
   const isStaff = currentUser?.role === "STAFF";
@@ -231,22 +232,6 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
           <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5 text-xs shadow-2xs" role="group" aria-label="Filter VIP tickets by status">
             <button
               type="button"
-              aria-pressed={filter === "all"}
-              onClick={() => setFilter("all")}
-              className={`flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 font-semibold transition-all ${
-                filter === "all"
-                  ? "bg-[#294491] text-white shadow-xs font-bold"
-                  : "text-stone-600 hover:text-stone-900"
-              }`}
-            >
-              <span>All</span>
-              <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${filter === "all" ? "bg-white/20 text-white" : "bg-stone-200 text-stone-700"}`}>
-                {totalCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
               aria-pressed={filter === "pending"}
               onClick={() => setFilter("pending")}
               className={`flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 font-semibold transition-all ${
@@ -293,6 +278,22 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
               <span>Completed</span>
               <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${filter === "completed" ? "bg-white/20 text-white" : "bg-stone-200 text-stone-700"}`}>
                 {counts.completed || 0}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={filter === "all"}
+              onClick={() => setFilter("all")}
+              className={`flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1 font-semibold transition-all ${
+                filter === "all"
+                  ? "bg-[#294491] text-white shadow-xs font-bold"
+                  : "text-stone-600 hover:text-stone-900"
+              }`}
+            >
+              <span>All</span>
+              <span className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${filter === "all" ? "bg-white/20 text-white" : "bg-stone-200 text-stone-700"}`}>
+                {totalCount}
               </span>
             </button>
           </div>
@@ -399,15 +400,26 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
                           </span>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => viewHistory(ticket)}
-                        aria-label={`View audit log for ${ticket.reference}`}
-                        className="mt-1.5 inline-flex min-h-[30px] items-center gap-1.5 text-xs font-semibold text-[#294491] hover:text-[#172c60] hover:underline"
-                      >
-                        <span>🕒</span>
-                        <span>Audit Log</span>
-                      </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTicketDetails(ticket)}
+                          aria-label={`View details for ${ticket.reference}`}
+                          className="inline-flex min-h-[30px] items-center gap-1.5 text-xs font-semibold text-[#294491] hover:text-[#172c60] hover:underline"
+                        >
+                          <span>ℹ</span>
+                          <span>View Details</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => viewHistory(ticket)}
+                          aria-label={`View audit log for ${ticket.reference}`}
+                          className="inline-flex min-h-[30px] items-center gap-1.5 text-xs font-semibold text-[#294491] hover:text-[#172c60] hover:underline"
+                        >
+                          <span>🕒</span>
+                          <span>Audit Log</span>
+                        </button>
+                      </div>
                     </td>
 
                     <td className="px-4 py-4 align-top">
@@ -455,35 +467,33 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
                                   {TICKET_STATUSES.find(({ id }) => id === svcStatus)?.label || svcStatus}
                                 </span>
 
-                                {/* Advance buttons per service: Only STAFF can modify status; Super Admin has view-only access */}
-                                {canModifyStatus && svcStatus === "pending" && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleUpdateStatus(ticket.id, "in-progress", svc.ticketServiceId || svc.id, serviceKey)}
-                                    aria-label={`Start service ${svcTitle}`}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50 transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                                  >
-                                    {isBusy ? <span className="inline-block animate-spin text-[10px]">↻</span> : null}
-                                    <span>{isBusy ? "Updating..." : "Start →"}</span>
-                                  </button>
-                                )}
-                                {canModifyStatus && svcStatus === "in-progress" && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleUpdateStatus(ticket.id, "completed", svc.ticketServiceId || svc.id, serviceKey)}
-                                    aria-label={`Complete service ${svcTitle}`}
-                                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors shadow-2xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                                  >
-                                    {isBusy ? <span className="inline-block animate-spin text-[10px]">↻</span> : null}
-                                    <span>{isBusy ? "Updating..." : "Done ✓"}</span>
-                                  </button>
-                                )}
-                                {svcStatus === "completed" && (
-                                  <span className="inline-flex min-h-[32px] items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                                    ✓ Served
-                                  </span>
+                                {canModifyStatus ? (
+                                  <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-600">
+                                    <span className="sr-only">Service status for {svcTitle}</span>
+                                    <select
+                                      value={svcStatus === "completed" ? "completed" : svcStatus === "in-progress" ? "in-progress" : "pending"}
+                                      disabled={isBusy || svcStatus === "completed"}
+                                      onChange={(e) => {
+                                        const next = e.target.value;
+                                        if (next !== svcStatus) {
+                                          handleUpdateStatus(ticket.id, next, svc.ticketServiceId || svc.id, serviceKey);
+                                        }
+                                      }}
+                                      aria-label={`Update status for ${svcTitle}`}
+                                      className="min-h-[36px] rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-semibold text-stone-800 shadow-2xs focus:border-[#294491] focus:outline-none focus:ring-2 focus:ring-[#294491]/20 disabled:opacity-50"
+                                    >
+                                      <option value="pending" disabled={svcStatus === "in-progress"}>Pending</option>
+                                      {svcStatus === "in-progress" && <option value="in-progress">In Progress</option>}
+                                      <option value="completed">Completed</option>
+                                    </select>
+                                    {isBusy && <span className="inline-block animate-spin text-[10px] text-stone-500">↻</span>}
+                                  </label>
+                                ) : (
+                                  svcStatus === "completed" ? (
+                                    <span className="inline-flex min-h-[32px] items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
+                                      ✓ Served
+                                    </span>
+                                  ) : null
                                 )}
                               </div>
                             </div>
@@ -601,6 +611,96 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
               <button
                 type="button"
                 onClick={() => setSelectedTicketHistory(null)}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 shadow-xs transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Ticket Details Modal ─── */}
+      {selectedTicketDetails && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
+          <div className="w-full max-w-2xl rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-stone-900">Ticket Details</h3>
+                  <span className="font-mono font-bold text-xs bg-stone-100 text-stone-800 px-2 py-0.5 rounded border border-stone-200">
+                    {selectedTicketDetails.reference}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-xs text-stone-500">Full information for this VIP ticket.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedTicketDetails(null)}
+                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition-colors"
+                aria-label="Close ticket details"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4 text-sm">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Citizen</p>
+                  <p className="mt-1 font-semibold text-stone-900">{selectedTicketDetails.person || "—"}</p>
+                  <p className="text-xs text-stone-600">{selectedTicketDetails.phone || "No phone"}</p>
+                  <p className="text-xs text-stone-600">{selectedTicketDetails.email || "No email"}</p>
+                </div>
+                <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Ticket</p>
+                  <p className="mt-1 text-xs text-stone-700"><span className="font-semibold">Issued:</span> {formatDate(selectedTicketDetails.issuedAt)}</p>
+                  <p className="text-xs text-stone-700"><span className="font-semibold">Overall Status:</span> {TICKET_STATUSES.find(({ id }) => id === selectedTicketDetails.status)?.label || selectedTicketDetails.status || "—"}</p>
+                  {selectedTicketDetails.ticketStatus && (
+                    <p className="text-xs text-stone-700"><span className="font-semibold">Queue Status:</span> {selectedTicketDetails.ticketStatus}</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-2">Requested Services</p>
+                <div className="space-y-2">
+                  {(selectedTicketDetails.services && selectedTicketDetails.services.length > 0
+                    ? selectedTicketDetails.services
+                    : [{ id: null, title: selectedTicketDetails.service, status: selectedTicketDetails.status }]
+                  ).map((svc, idx) => {
+                    const svcTitle = svc.title?.en || svc.title || svc.name || "VIP Service";
+                    const svcInst = svc.institution?.code || svc.institution?.name?.en || svc.institution?.name || "";
+                    const svcStatus = svc.status || "pending";
+                    return (
+                      <div key={svc.ticketServiceId || svc.id || `detail-svc-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            {svcInst && (
+                              <span className="rounded-md bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#172c60]">
+                                {svcInst}
+                              </span>
+                            )}
+                            <span className="font-semibold text-stone-800">{svcTitle}</span>
+                          </div>
+                          {svc.completedAt && (
+                            <p className="mt-1 text-[11px] text-stone-500">Completed at: {formatDate(svc.completedAt)}</p>
+                          )}
+                        </div>
+                        <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold ${STATUS_STYLES[svcStatus] || STATUS_STYLES.pending}`}>
+                          {TICKET_STATUSES.find(({ id }) => id === svcStatus)?.label || svcStatus}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 border-t border-stone-100 pt-3 text-right">
+              <button
+                type="button"
+                onClick={() => setSelectedTicketDetails(null)}
                 className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 shadow-xs transition-colors"
               >
                 Close
