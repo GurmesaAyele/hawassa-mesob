@@ -1,9 +1,11 @@
 /* Hawassa MESOB Customer VIP Ticket PWA Service Worker (Scope: /vip) */
-const CACHE_NAME = "mesob-vip-pwa-shell-v1";
+const CACHE_NAME = "mesob-vip-pwa-shell-v2";
 const STATIC_ASSETS = [
   "/vip-manifest.json",
   "/icons/vip-192.png",
   "/icons/vip-512.png",
+  "/icons/hawasssa_mesob.png",
+  "/icons/hawassa_mesob_circle_logo.png",
   "/favicon.png"
 ];
 
