@@ -11,6 +11,8 @@ import ConfirmationDialog from "../components/admin/ConfirmationDialog";
 import ChangePasswordModal from "../components/admin/ChangePasswordModal";
 import PasswordResetRequestModal from "../components/admin/PasswordResetRequestModal";
 import { SkeletonMetricsGrid } from "../components/admin/AdminSkeleton";
+import InstallAppButton from "../components/pwa/InstallAppButton";
+import { useScopedPwa } from "../utils/pwa";
 import { adminApi, setAdminToken, getAdminToken } from "../services/adminApi";
 import { API_CONFIG } from "../config/api";
 import mesobFavicon from "../assets/favicon.png";
@@ -161,6 +163,20 @@ function AdminSignIn({ message, onSignedIn, authError }) {
             {submitting ? "Signing in..." : "Sign in to dashboard"}
           </button>
 
+          {/* Dedicated Admin PWA Install Button (ONLY shown on Admin Login Page) */}
+          <div className="mt-3 flex flex-col items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3 text-center">
+            <InstallAppButton
+              variant="admin"
+              label="Install Admin App"
+              installedLabel="Admin App Installed"
+              appName="Hawassa MESOB Admin Console"
+              className="w-full"
+            />
+            <span className="text-[11px] font-medium text-slate-500">
+              Install as a standalone administration app for quick access.
+            </span>
+          </div>
+
           <div className="admin-login-card__bottom">
             <Link className="admin-login-return" to="/">
               <span>← Return to public portal</span>
@@ -180,6 +196,7 @@ function AdminSignIn({ message, onSignedIn, authError }) {
 }
 
 export default function AdminDashboard() {
+  useScopedPwa("admin");
   const [section, setSection] = useState("institutions");
   const [currentUser, setCurrentUser] = useState(null);
   const currentUserRef = useRef(currentUser);

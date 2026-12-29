@@ -1,0 +1,33 @@
+{
+  "id": "/vip",
+  "name": "Hawassa MESOB VIP Ticket",
+  "short_name": "MESOB VIP",
+  "description": "Fast-track VIP ticket booking, secure digital passes, and live priority queue updates for Hawassa MESOB Center.",
+  "start_url": "/vip",
+  "scope": "/vip",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#24458F",
+  "theme_color": "#24458F",
+  "categories": ["government", "utilities"],
+  "icons": [
+    {
+      "src": "/icons/vip-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/vip-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/vip-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

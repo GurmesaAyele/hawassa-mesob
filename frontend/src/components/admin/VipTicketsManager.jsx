@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../../services/adminApi";
 import { API_CONFIG } from "../../config/api";
 import { EmptyState } from "./AdminFields";
-import { Skeleton, SkeletonVipTable, SkeletonText } from "./AdminSkeleton";
+import { Skeleton, SkeletonVipTable } from "./AdminSkeleton";
 
 const TICKET_STATUSES = [
   { id: "pending", label: "Pending" },
@@ -25,6 +25,31 @@ function getInstName(inst) {
   return inst.code || "";
 }
 
+const LIFECYCLE_BADGES = {
+  AVAILABLE: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  EXPIRED: "bg-amber-50 text-amber-800 border-amber-300",
+  CANCELLED: "bg-red-50 text-red-800 border-red-200",
+  USED: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  PENDING: "bg-stone-100 text-stone-700 border-stone-200",
+};
+
+const WEEKDAY_LABELS = [
+  { id: 1, label: "Mon" },
+  { id: 2, label: "Tue" },
+  { id: 3, label: "Wed" },
+  { id: 4, label: "Thu" },
+  { id: 5, label: "Fri" },
+  { id: 6, label: "Sat" },
+  { id: 0, label: "Sun" },
+];
+
+function normalizeRefClient(val) {
+  return String(val || "")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "");
+}
+
 function formatDate(value) {
   if (!value) return "—";
   return new Intl.DateTimeFormat(undefined, {
@@ -35,6 +60,7 @@ function formatDate(value) {
 
 export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const [filter, setFilter] = useState("pending");
+  const [lifecycleFilter, setLifecycleFilter] = useState("all");
   const [institutionFilter, setInstitutionFilter] = useState("all");
   const [tickets, setTickets] = useState([]);
   const [counts, setCounts] = useState({ pending: 0, "in-progress": 0, completed: 0 });
@@ -47,6 +73,22 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const [selectedTicketHistory, setSelectedTicketHistory] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [selectedTicketDetails, setSelectedTicketDetails] = useState(null);
+
+  // Manager Quota & Operating Schedule state
+  const [vipSettings, setVipSettings] = useState(null);
+  const [vipMetrics, setVipMetrics] = useState(null);
+  const [vipSchedule, setVipSchedule] = useState(null);
+  const [vipHistorical, setVipHistorical] = useState(null);
+  const [quotaInput, setQuotaInput] = useState(30);
+  const [openTimeInput, setOpenTimeInput] = useState("08:00");
+  const [closeTimeInput, setCloseTimeInput] = useState("17:00");
+  const [workingDaysInput, setWorkingDaysInput] = useState([1, 2, 3, 4, 5]);
+  const [orderingEnabledInput, setOrderingEnabledInput] = useState(true);
+  const [disabledReasonInput, setDisabledReasonInput] = useState("");
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsNotice, setSettingsNotice] = useState("");
+  const [settingsError, setSettingsError] = useState("");
+  const [settingsDirty, setSettingsDirty] = useState(false);
 
   const isSuperAdmin = currentUser?.role === "SUPER_ADMIN";
   const isStaff = currentUser?.role === "STAFF";
@@ -62,15 +104,46 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
 
   const filteredTickets = useMemo(() => {
     if (!searchQuery.trim()) return tickets;
-    const q = searchQuery.toLowerCase().trim();
+    const raw = searchQuery.trim();
+    const qLower = raw.toLowerCase();
+    const qNorm = normalizeRefClient(raw);
+    const qCore = qNorm.startsWith("VIP") ? qNorm.slice(3) : qNorm;
+
     return tickets.filter((t) => {
-      const ref = (t.reference || t.id || "").toLowerCase();
+      const refRaw = t.reference || t.id || "";
+      const refNorm = normalizeRefClient(refRaw);
+      const refCore = refNorm.startsWith("VIP") ? refNorm.slice(3) : refNorm;
+      const refMatch =
+        refRaw.toLowerCase().includes(qLower) ||
+        (qNorm.length >= 3 && (refNorm.includes(qNorm) || refCore.includes(qCore)));
       const name = (t.person || t.fullName || "").toLowerCase();
       const phone = (t.phone || "").toLowerCase();
       const email = (t.email || "").toLowerCase();
-      return ref.includes(q) || name.includes(q) || phone.includes(q) || email.includes(q);
+      return refMatch || name.includes(qLower) || phone.includes(qLower) || email.includes(qLower);
     });
   }, [tickets, searchQuery]);
+
+  const fetchVipSettings = useCallback(async () => {
+    try {
+      const res = await adminApi.vipTickets.getSettings();
+      if (res?.settings) {
+        setVipSettings(res.settings);
+        setVipMetrics(res.metrics || null);
+        setVipSchedule(res.schedule || null);
+        setVipHistorical(res.historical || null);
+        if (!settingsDirty) {
+          setQuotaInput(res.settings.dailyQuota ?? 30);
+          setOpenTimeInput(res.settings.openTime || "08:00");
+          setCloseTimeInput(res.settings.closeTime || "17:00");
+          setWorkingDaysInput(res.settings.workingDays || [1, 2, 3, 4, 5]);
+          setOrderingEnabledInput(res.settings.isOrderingEnabled !== false);
+          setDisabledReasonInput(res.settings.disabledReason || "");
+        }
+      }
+    } catch {
+      // ignore if role lacks access or endpoint temporarily unavailable
+    }
+  }, [settingsDirty]);
 
   const fetchTickets = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -78,13 +151,18 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     try {
       const params = {
         status: filter === "all" ? undefined : filter,
+        lifecycleStatus: lifecycleFilter === "all" ? undefined : lifecycleFilter,
+        search: searchQuery.trim() || undefined,
         limit: 50,
       };
       if (isSuperAdmin && institutionFilter !== "all") {
         params.institutionId = institutionFilter;
       }
 
-      const response = await adminApi.vipTickets.list(params);
+      const [response] = await Promise.all([
+        adminApi.vipTickets.list(params),
+        fetchVipSettings(),
+      ]);
       setTickets(response?.data || []);
       if (response?.meta?.statusCounts) {
         setCounts(response.meta.statusCounts);
@@ -98,7 +176,33 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [filter, institutionFilter, isSuperAdmin]);
+  }, [filter, lifecycleFilter, searchQuery, institutionFilter, isSuperAdmin, fetchVipSettings]);
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    setSettingsSaving(true);
+    setSettingsError("");
+    setSettingsNotice("");
+    try {
+      const res = await adminApi.vipTickets.updateSettings({
+        dailyQuota: Number(quotaInput),
+        openTime: openTimeInput,
+        closeTime: closeTimeInput,
+        workingDays: workingDaysInput,
+        isOrderingEnabled: orderingEnabledInput,
+        disabledReason: orderingEnabledInput ? null : (disabledReasonInput.trim() || "Paused by manager"),
+      });
+      setVipSettings(res.settings);
+      setVipMetrics(res.metrics || null);
+      setVipSchedule(res.schedule || null);
+      setSettingsDirty(false);
+      setSettingsNotice("VIP quota & schedule updated. Live dashboards synchronized.");
+    } catch (err) {
+      setSettingsError(err.message || "Failed to save VIP quota & schedule.");
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
 
   useEffect(() => {
     fetchTickets(false);
@@ -166,6 +270,213 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
 
   return (
     <section className="space-y-4" aria-labelledby="vip-tickets-heading">
+      {/* ─── Daily VIP Quota, Utilization & Manager Schedule Control ─── */}
+      {vipSettings && (
+        <div className="rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#294491]">
+                Real-Time Daily Quota &amp; Operating Schedule
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-600">
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold border ${
+                  vipSchedule?.isServiceOpen
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                    : "bg-red-50 text-red-800 border-red-200"
+                }`}>
+                  <span className={`h-1.5 w-1.5 rounded-full ${vipSchedule?.isServiceOpen ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                  {vipSchedule?.isServiceOpen ? "Service Open" : "Service Closed"}
+                </span>
+                <span className="font-semibold">
+                  Hours: {vipSchedule?.displayWindow || "2:00 – 11:00 LT (08:00 – 17:00 EAT)"}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="rounded-xl bg-stone-50 border border-stone-200 px-3 py-1.5 text-center">
+                <p className="text-[10px] font-bold uppercase text-stone-400">Daily Quota</p>
+                <p className="text-base font-extrabold text-stone-900">{vipMetrics?.dailyCapacity ?? vipSettings.dailyQuota}</p>
+              </div>
+              <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-1.5 text-center">
+                <p className="text-[10px] font-bold uppercase text-[#294491]">Ordered Today</p>
+                <p className="text-base font-extrabold text-[#172c60]">{vipMetrics?.orderedToday ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-center">
+                <p className="text-[10px] font-bold uppercase text-emerald-700">Remaining</p>
+                <p className="text-base font-extrabold text-emerald-800">{vipMetrics?.remainingQuota ?? 0}</p>
+              </div>
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-1.5 text-center">
+                <p className="text-[10px] font-bold uppercase text-amber-700">Expired Today</p>
+                <p className="text-base font-extrabold text-amber-800">{vipMetrics?.expiredToday ?? 0}</p>
+              </div>
+              {vipHistorical && (
+                <div className="rounded-xl bg-stone-50 border border-stone-200 px-3 py-1.5 text-center">
+                  <p className="text-[10px] font-bold uppercase text-stone-400">Historical Expired</p>
+                  <p className="text-base font-extrabold text-stone-700">{vipHistorical.expiredTickets ?? 0}</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#294491] to-[#CB9D2A] transition-all duration-500"
+              style={{ width: `${vipMetrics?.utilizationPercent ?? 0}%` }}
+            />
+          </div>
+
+          {isSuperAdmin && (
+            <form onSubmit={handleSaveSettings} className="pt-2 border-t border-stone-100 space-y-3">
+              {settingsError && (
+                <div role="alert" className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-800">
+                  {settingsError}
+                </div>
+              )}
+              {settingsNotice && (
+                <div role="status" className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-semibold text-emerald-800">
+                  {settingsNotice}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">Daily Ticket Quota</label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsDirty(true);
+                        setQuotaInput((v) => Math.max(1, Number(v || 1) - 1));
+                      }}
+                      className="h-9 w-9 rounded-lg border border-stone-300 bg-white font-bold hover:bg-stone-50"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={2000}
+                      value={quotaInput}
+                      onChange={(e) => {
+                        setSettingsDirty(true);
+                        setQuotaInput(e.target.value);
+                      }}
+                      className="w-full h-9 rounded-lg border border-stone-300 px-2.5 text-center font-bold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsDirty(true);
+                        setQuotaInput((v) => Math.min(2000, Number(v || 1) + 1));
+                      }}
+                      className="h-9 w-9 rounded-lg border border-stone-300 bg-white font-bold hover:bg-stone-50"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">Open Time (EAT • 08:00 = 2:00 LT)</label>
+                  <input
+                    type="time"
+                    value={openTimeInput}
+                    onChange={(e) => {
+                      setSettingsDirty(true);
+                      setOpenTimeInput(e.target.value);
+                    }}
+                    className="w-full h-9 rounded-lg border border-stone-300 px-2.5 font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">Close Time (EAT • 17:00 = 11:00 LT)</label>
+                  <input
+                    type="time"
+                    value={closeTimeInput}
+                    onChange={(e) => {
+                      setSettingsDirty(true);
+                      setCloseTimeInput(e.target.value);
+                    }}
+                    className="w-full h-9 rounded-lg border border-stone-300 px-2.5 font-semibold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-stone-700 mb-1">Ticket Ordering Control</label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsDirty(true);
+                      setOrderingEnabledInput((v) => !v);
+                    }}
+                    className={`w-full h-9 rounded-lg font-bold border px-3 transition-colors ${
+                      orderingEnabledInput
+                        ? "bg-emerald-600 text-white border-emerald-700"
+                        : "bg-red-600 text-white border-red-700"
+                    }`}
+                  >
+                    {orderingEnabledInput ? "Ordering Enabled (Click to Pause)" : "Paused (Click to Resume)"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-bold text-stone-600 mr-1">Operating Days:</span>
+                  {WEEKDAY_LABELS.map((day) => {
+                    const active = workingDaysInput.includes(day.id);
+                    return (
+                      <button
+                        key={day.id}
+                        type="button"
+                        onClick={() => {
+                          setSettingsDirty(true);
+                          setWorkingDaysInput((prev) =>
+                            prev.includes(day.id)
+                              ? (prev.length > 1 ? prev.filter((d) => d !== day.id) : prev)
+                              : [...prev, day.id]
+                          );
+                        }}
+                        className={`rounded-lg px-2.5 py-1 font-bold border transition-colors ${
+                          active
+                            ? "bg-[#294491] text-white border-[#294491]"
+                            : "bg-stone-50 text-stone-500 border-stone-200"
+                        }`}
+                      >
+                        {day.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {!orderingEnabledInput && (
+                    <input
+                      type="text"
+                      value={disabledReasonInput}
+                      onChange={(e) => {
+                        setSettingsDirty(true);
+                        setDisabledReasonInput(e.target.value);
+                      }}
+                      placeholder="Pause reason for citizens (optional)"
+                      className="h-9 rounded-lg border border-stone-300 px-3 text-xs w-56"
+                    />
+                  )}
+                  <button
+                    type="submit"
+                    disabled={settingsSaving}
+                    className="h-9 rounded-xl bg-[#294491] hover:bg-[#1c3270] text-white font-bold px-4 shadow-xs disabled:opacity-50"
+                  >
+                    {settingsSaving ? "Saving..." : "Save Quota & Schedule"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
       {/* ─── Compact Pro Toolbar (Unified Desk Info, Live Counts & Filters) ─── */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/90 bg-white p-3.5 shadow-xs">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -227,6 +538,21 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
               ))}
             </select>
           )}
+
+          {/* Lifecycle Filter (Available, Expired, Cancelled, Historical) */}
+          <select
+            value={lifecycleFilter}
+            onChange={(e) => setLifecycleFilter(e.target.value)}
+            className="min-h-[38px] rounded-xl border border-stone-300 bg-white px-3 py-1 text-xs font-semibold text-stone-700 shadow-2xs focus:border-[#294491] focus:outline-none focus:ring-2 focus:ring-[#294491]/20"
+            aria-label="Filter by ticket lifecycle status"
+          >
+            <option value="all">All Lifecycles</option>
+            <option value="AVAILABLE">AVAILABLE</option>
+            <option value="EXPIRED">EXPIRED</option>
+            <option value="CANCELLED">CANCELLED</option>
+            <option value="USED">USED / COMPLETED</option>
+            <option value="PENDING">PENDING PAYMENT</option>
+          </select>
 
           {/* Segmented Status Filter Tabs with integrated live badges */}
           <div className="inline-flex rounded-xl border border-stone-200 bg-stone-100 p-0.5 text-xs shadow-2xs" role="group" aria-label="Filter VIP tickets by status">
@@ -394,12 +720,19 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
                             </svg>
                           )}
                         </button>
-                        {ticket.ticketStatus && (
-                          <span className="rounded bg-stone-100 px-1.5 py-0.5 text-xs font-semibold text-stone-600">
-                            {ticket.ticketStatus}
+                        {ticket.lifecycleStatus && (
+                          <span className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                            LIFECYCLE_BADGES[ticket.lifecycleStatus] || "bg-stone-100 text-stone-600 border-stone-200"
+                          }`}>
+                            {ticket.lifecycleStatus}
                           </span>
                         )}
                       </div>
+                      {(ticket.validityStartDate || ticket.expirationDate) && (
+                        <p className="mt-1 text-[10px] font-medium text-stone-500">
+                          Valid: {ticket.validityStartDate || "—"} • Exp: {ticket.expirationDate || "—"} {ticket.expirationEthiopianTime ? `(${ticket.expirationEthiopianTime} LT)` : ""}
+                        </p>
+                      )}
                       <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <button
                           type="button"

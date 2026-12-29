@@ -74,7 +74,7 @@ export const VIP_QUEUE_CONFIG = Object.freeze({
    * Format: "HH:MM" in Africa/Addis_Ababa timezone.
    */
   QUEUE_OPEN_TIME: process.env.VIP_QUEUE_OPEN_TIME || "08:00",
-  QUEUE_CLOSE_TIME: process.env.VIP_QUEUE_CLOSE_TIME || "16:00",
+  QUEUE_CLOSE_TIME: process.env.VIP_QUEUE_CLOSE_TIME || "17:00",
 
   /**
    * Working days (inherited from schedule config for consistency).

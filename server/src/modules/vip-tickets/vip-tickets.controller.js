@@ -7,6 +7,18 @@ import {
   VIP_CONFIG,
 } from "../institutions/vip.config.js";
 import { broadcastQueueUpdate } from "../vip-dashboard/realtime.js";
+import {
+  computeTicketLifecycleDetails,
+  computeTicketValidityWindow,
+  enforceExpiredVipTickets,
+  evaluateVipSchedule,
+  getEatDateTimeParts,
+  getVipSettings,
+} from "./vip-settings.service.js";
+import {
+  matchTicketReference,
+  searchTicketsByReference,
+} from "./vip-reference.utils.js";
 
 /**
  * Dedicated Rate Limiter for Application Tracking.
@@ -152,8 +164,9 @@ export function maskEmail(email) {
  *
  * @param {Object} ticket - Database ticket record
  * @param {Array<Object>} [fallbackServices=[]] - Pre-fetched services if join relation is not yet hydrated
+ * @param {Object} [options={}] - Formatting options ({ unmaskedPhone, settings })
  */
-function formatVipApplication(ticket, fallbackServices = []) {
+export function formatVipApplication(ticket, fallbackServices = [], options = {}) {
   // If ticket_services join relation is present, extract the related services
   let services = [];
   if (Array.isArray(ticket.ticket_services) && ticket.ticket_services.length > 0) {
@@ -237,13 +250,23 @@ function formatVipApplication(ticket, fallbackServices = []) {
     }
   }
 
+  const lifecycle = computeTicketLifecycleDetails(
+    ticket,
+    options.settings || undefined
+  );
+
   return {
     id: ticket.id,
     reference: ticket.ticketCode,
     ticketCode: ticket.ticketCode,
     paymentRef: ticket.paymentRef || null,
     qrCodeUrl: ticket.qrCodeUrl || null,
-    status: ticket.status,
+    status: lifecycle.effectiveTicketStatus,
+    ticketStatus: lifecycle.effectiveTicketStatus,
+    lifecycleStatus: lifecycle.lifecycleStatus,
+    isAvailable: lifecycle.isAvailable,
+    isExpired: lifecycle.isExpired,
+    isCancelled: lifecycle.isCancelled,
     purpose: ticket.purpose,
     serviceCount: formattedServices.length,
     services: formattedServices,
@@ -252,8 +275,20 @@ function formatVipApplication(ticket, fallbackServices = []) {
     currency,
     isFlatFee: true,
     maskedPhone: maskPhoneNumber(ticket.citizenPhone),
+    ...(options.unmaskedPhone ? { phone: ticket.citizenPhone } : {}),
     maskedCitizenName: maskName(ticket.citizenName),
     maskedEmail: ticket.email ? maskEmail(ticket.email) : null,
+    applicationDate: lifecycle.applicationDate,
+    applicationTime: lifecycle.applicationTime,
+    validityStartDate: lifecycle.validityStartDate,
+    validityStartTime: lifecycle.validityStartTime,
+    validityStartEthiopianTime: lifecycle.validityStartEthiopianTime,
+    expirationDate: lifecycle.expirationDate,
+    expirationTime: lifecycle.expirationTime,
+    expirationEthiopianTime: lifecycle.expirationEthiopianTime,
+    validFrom: lifecycle.validFrom,
+    expiresAt: lifecycle.expiresAt,
+    expiredAt: lifecycle.expiredAt,
     queue,
     capacityReservation,
     createdAt: ticket.createdAt,
@@ -265,7 +300,7 @@ function formatVipApplication(ticket, fallbackServices = []) {
  * Standard Prisma include clause that safely includes join relations
  * when generated client contains `vip_ticket_services`.
  */
-function getTicketQueryInclude() {
+export function getTicketQueryInclude() {
   return {
     services: {
       include: {
@@ -486,15 +521,94 @@ export async function submitVipApplication(req, res) {
       });
     }
 
-    // ─── 4. Authoritative Fee Calculation (Flat 1000 ETB) ───────────────────
+    // ─── 4. Authoritative Schedule, Expiration, Quota & Fee Validation ───────
+    const now = new Date();
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings, now);
+    const schedule = evaluateVipSchedule(vipSettings, now);
+
+    if (!schedule.isServiceOpen) {
+      return res.status(400).json({
+        success: false,
+        error: schedule.reason || "VIP ticket service is currently closed.",
+        schedule: {
+          isServiceOpen: false,
+          isWorkingDay: schedule.isWorkingDay,
+          isWithinOperatingHours: schedule.isWithinOperatingHours,
+          isOrderingEnabled: schedule.isOrderingEnabled,
+          openTime: schedule.openTime,
+          closeTime: schedule.closeTime,
+          ethiopianOpenTime: schedule.ethiopianOpenTime,
+          ethiopianCloseTime: schedule.ethiopianCloseTime,
+          displayWindow: schedule.displayWindow,
+          serverTimeUtc: schedule.serverTimeUtc,
+        },
+      });
+    }
+
     const { vipFee, currency } = calculateVipApplicationFee(orderedServices);
 
-    // ─── 5. Atomic Application Creation in Prisma Transaction ──────────────
+    // ─── 5. Atomic Application Creation with Transaction-Safe Quota Lock ───
     const ticketCode = await getUniqueTicketCode();
     const ticketId = crypto.randomUUID();
-    const now = new Date();
+    const eatToday = getEatDateTimeParts(now);
+    const startOfDay = new Date(`${eatToday.dateStr}T00:00:00.000Z`);
+    const endOfDay = new Date(`${eatToday.dateStr}T23:59:59.999Z`);
+    const validityWindow = computeTicketValidityWindow(vipSettings, now);
 
     const createdTicket = await prisma.$transaction(async (tx) => {
+      if (typeof tx.$executeRawUnsafe === "function") {
+        await tx.$executeRawUnsafe(
+          `SELECT pg_advisory_xact_lock(hashtext('vip_reservation_' || $1));`,
+          eatToday.dateStr
+        );
+      }
+
+      if (typeof tx.vip_tickets?.count === "function") {
+        const freshSettings = await getVipSettings(tx);
+        const confirmedOrActiveCount = await tx.vip_tickets.count({
+          where: {
+            OR: [
+              { queueDate: { gte: startOfDay, lte: endOfDay } },
+              { slotDate: { gte: startOfDay, lte: endOfDay } },
+            ],
+            status: { in: ["CONFIRMED", "QUEUED", "SERVING", "USED"] },
+          },
+        });
+
+        let activeHolds = 0;
+        if (typeof tx.vip_tickets.findMany === "function") {
+          const pendingHolds = await tx.vip_tickets.findMany({
+            where: {
+              slotDate: { gte: startOfDay, lte: endOfDay },
+              status: "PENDING",
+              paymentRef: { not: null },
+            },
+            select: { id: true, paymentRef: true },
+          });
+          for (const h of pendingHolds) {
+            try {
+              const parsed = JSON.parse(h.paymentRef);
+              if (
+                parsed?.type === "CAPACITY_RESERVATION" &&
+                parsed.expiresAt &&
+                new Date(parsed.expiresAt).getTime() > now.getTime()
+              ) {
+                activeHolds++;
+              }
+            } catch {}
+          }
+        }
+
+        if (confirmedOrActiveCount + activeHolds >= freshSettings.dailyQuota) {
+          const quotaErr = new Error(
+            `Daily VIP ticket quota (${freshSettings.dailyQuota}) has been reached for today.`
+          );
+          quotaErr.statusCode = 503;
+          throw quotaErr;
+        }
+      }
+
       const ticket = await tx.vip_tickets.create({
         data: {
           id: ticketId,
@@ -504,8 +618,10 @@ export async function submitVipApplication(req, res) {
           email: normalizedEmail,
           serviceId: orderedServices[0].id,
           purpose: trimmedPurpose,
-          slotDate: null,
+          slotDate: startOfDay,
           slotTime: null,
+          validFrom: validityWindow.validFrom,
+          expiresAt: validityWindow.expiresAt,
           status: "PENDING",
           serviceProcessingStatus: "PENDING",
           paymentRef: null,
@@ -533,7 +649,7 @@ export async function submitVipApplication(req, res) {
       return ticket;
     });
 
-    const responseData = formatVipApplication(createdTicket, orderedServices);
+    const responseData = formatVipApplication(createdTicket, orderedServices, { settings: vipSettings });
 
     // Notify all public TV displays and admin dashboards immediately in real-time
     try {
@@ -552,6 +668,12 @@ export async function submitVipApplication(req, res) {
       data: responseData,
     });
   } catch (err) {
+    if (err?.statusCode === 503) {
+      return res.status(503).json({
+        success: false,
+        error: err.message,
+      });
+    }
     console.error("[vip-tickets] submitVipApplication error:", err);
     return res.status(500).json({
       error: "Failed to submit VIP application. Please try again later.",
@@ -600,29 +722,50 @@ export async function trackVipApplication(req, res) {
     }
 
     const cleanRef = rawReference.trim();
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
 
-    // 2. Query ticket by ticketCode / reference
-    const ticket = await prisma.vip_tickets.findFirst({
-      where: {
-        OR: [
-          { ticketCode: cleanRef },
-          { id: cleanRef },
-        ],
-      },
+    // 2. Intelligent normalized lookup (handles case, hyphens, spaces, omitted VIP prefix, and partials)
+    const searchRes = await searchTicketsByReference(prisma, cleanRef, {
       include: getTicketQueryInclude(),
+      minPartialLength: 4,
     });
 
-    // 3. Security: Consistent 404 response for both unknown reference and phone mismatch
-    if (!ticket || !arePhoneNumbersMatching(ticket.citizenPhone, normalizedPhone)) {
+    // Restrict matches exclusively to verified registered phone number
+    const ownMatches = searchRes.matches.filter((t) =>
+      arePhoneNumbersMatching(t.citizenPhone, normalizedPhone)
+    );
+
+    // 3. Security: Consistent 404 response for unknown reference or phone mismatch
+    if (ownMatches.length === 0) {
       return res.status(404).json({
         error: "No matching VIP application found with the provided reference and phone number.",
+      });
+    }
+
+    // If a short partial code matched multiple tickets belonging to this customer,
+    // return an exact match if unambiguous, or return disambiguating list cleanly
+    const exactMatch =
+      ownMatches.find((t) => matchTicketReference(t.ticketCode, cleanRef).exact) ||
+      (ownMatches.length === 1 ? ownMatches[0] : null);
+
+    if (!exactMatch && ownMatches.length > 1) {
+      const formattedMatches = ownMatches.map((t) =>
+        formatVipApplication(t, [], { settings: vipSettings })
+      );
+      return res.status(200).json({
+        success: true,
+        multipleMatches: true,
+        message: `Found ${formattedMatches.length} VIP applications matching '${cleanRef}'. Select one below or enter more characters.`,
+        data: formattedMatches[0],
+        matches: formattedMatches,
       });
     }
 
     // 4. Return safe tracking details
     return res.status(200).json({
       success: true,
-      data: formatVipApplication(ticket),
+      data: formatVipApplication(exactMatch, [], { settings: vipSettings }),
     });
   } catch (err) {
     console.error("[vip-tickets] trackVipApplication error:", err);
@@ -670,13 +813,16 @@ export async function getVipTicketById(req, res) {
 export async function getVipTicketByReference(req, res) {
   try {
     const { code } = req.params;
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
 
-    const ticket = await prisma.vip_tickets.findUnique({
-      where: { ticketCode: code },
+    const searchRes = await searchTicketsByReference(prisma, code, {
       include: getTicketQueryInclude(),
+      minPartialLength: 99, // Disallow unauthenticated short-prefix brute force
     });
 
-    if (!ticket) {
+    const ticket = searchRes.exactMatch;
+    if (!ticket || !matchTicketReference(ticket.ticketCode, code).exact) {
       return res.status(404).json({
         error: `VIP ticket application with reference '${code}' not found.`,
       });
@@ -684,7 +830,7 @@ export async function getVipTicketByReference(req, res) {
 
     return res.json({
       success: true,
-      data: formatVipApplication(ticket),
+      data: formatVipApplication(ticket, [], { settings: vipSettings }),
     });
   } catch (err) {
     console.error("[vip-tickets] getVipTicketByReference error:", err);
@@ -703,9 +849,25 @@ export async function listVipTickets(req, res) {
   try {
     const { status, phone, serviceId, limit = 50, page = 1 } = req.query;
 
+    const ALLOWED_TICKET_STATUSES = new Set([
+      "PENDING",
+      "CONFIRMED",
+      "QUEUED",
+      "SERVING",
+      "USED",
+      "EXPIRED",
+      "CANCELLED",
+    ]);
+
     const where = {};
     if (status) {
-      where.status = status;
+      const upperStatus = String(status).trim().toUpperCase();
+      if (!ALLOWED_TICKET_STATUSES.has(upperStatus)) {
+        return res.status(400).json({
+          error: `Invalid status filter '${status}'.`,
+        });
+      }
+      where.status = upperStatus;
     }
     if (phone) {
       where.citizenPhone = { contains: phone.trim() };

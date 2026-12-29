@@ -149,10 +149,17 @@ export const adminApi = {
       if (params.page) search.set("page", params.page);
       if (params.limit) search.set("limit", params.limit);
       if (params.status && params.status !== "all") search.set("status", params.status);
+      if (params.lifecycleStatus && params.lifecycleStatus !== "all") search.set("lifecycleStatus", params.lifecycleStatus);
+      if (params.search) search.set("search", params.search);
       if (params.institutionId && params.institutionId !== "all") search.set("institutionId", params.institutionId);
       const query = search.toString();
       return request(`/admin/vip-tickets${query ? `?${query}` : ""}`);
     },
+    getSettings: () => request("/admin/vip-tickets/settings"),
+    updateSettings: (data) => request("/admin/vip-tickets/settings", {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }),
     updateServiceStatus: (id, status, notes = "", serviceId = null) => {
       const endpoint = serviceId
         ? `/admin/vip-tickets/${encodeURIComponent(id)}/services/${encodeURIComponent(serviceId)}/status`

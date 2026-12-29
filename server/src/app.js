@@ -73,6 +73,8 @@ const corsOptions = {
     "Authorization",
     "x-chapa-signature",
     "chapa-signature",
+    "x-vip-tracking-token",
+    "X-Requested-With",
     "Cache-Control",
     "Pragma",
     "If-None-Match",
@@ -92,7 +94,6 @@ app.use(
   })
 );
 app.use(cookieParser());
-app.use(express.json({ limit: "100kb" }));
 
 // ─── Global API Rate Limiter ──────────────────────────────────
 app.use("/api", generalRateLimiter);

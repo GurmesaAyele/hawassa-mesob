@@ -6,6 +6,13 @@ import {
   verifyPaymentWithChapa,
 } from "./chapa.client.js";
 import { generateVipTicketQrCode } from "../../utils/qr.js";
+import { searchTicketsByReference } from "../vip-tickets/vip-reference.utils.js";
+import {
+  computeTicketValidityWindow,
+  enforceExpiredVipTickets,
+  evaluateVipSchedule,
+  getVipSettings,
+} from "../vip-tickets/vip-settings.service.js";
 
 // Authoritative fee in ETB (1,000 ETB)
 export const VIP_FEE = 1000;
@@ -61,10 +68,8 @@ export async function findTicketByReferenceOrId(referenceOrId) {
   if (!referenceOrId || typeof referenceOrId !== "string") return null;
   const clean = referenceOrId.trim();
 
-  return prisma.vip_tickets.findFirst({
-    where: {
-      OR: [{ ticketCode: clean }, { id: clean }],
-    },
+  const searchRes = await searchTicketsByReference(prisma, clean, {
+    minPartialLength: 5,
     include: {
       services: {
         include: { provider: true },
@@ -80,6 +85,8 @@ export async function findTicketByReferenceOrId(referenceOrId) {
         : {}),
     },
   });
+
+  return searchRes.exactMatch || null;
 }
 
 /**
@@ -283,6 +290,24 @@ const paymentsDb = {
  * @param {string} [params.returnUrl] - Optional frontend redirect return URL
  * @param {string} [params.callbackUrl] - Optional webhook callback URL
  */
+function isAllowedRedirectUrl(candidate, allowedHosts = []) {
+  if (!candidate || typeof candidate !== "string") return false;
+  try {
+    const url = new URL(candidate.trim());
+    if (url.protocol !== "https:" && url.protocol !== "http:") return false;
+    const host = url.hostname.toLowerCase();
+    if (url.protocol === "http:" && host !== "localhost" && host !== "127.0.0.1") {
+      return false;
+    }
+    if (host === "localhost" || host === "127.0.0.1") return true;
+    if (/^hawassa-mesob(-[a-z0-9_-]+)?\.vercel\.app$/i.test(host)) return true;
+    if (host.endsWith(".hawassamesobcenter.et") || host === "hawassamesobcenter.et") return true;
+    return allowedHosts.includes(host);
+  } catch {
+    return false;
+  }
+}
+
 export async function initializeVipPayment({ reference, returnUrl, callbackUrl, email }) {
   if (!reference || typeof reference !== "string" || !reference.trim()) {
     return {
@@ -319,10 +344,20 @@ export async function initializeVipPayment({ reference, returnUrl, callbackUrl, 
     };
   }
 
-  if (ticket.status === "CANCELLED") {
+  if (ticket.status === "CANCELLED" || ticket.status === "EXPIRED") {
     return {
       status: 400,
-      error: "VIP application has been cancelled and cannot accept payment.",
+      error: `VIP application has status '${ticket.status}' and cannot accept payment.`,
+    };
+  }
+
+  const vipSettings = await getVipSettings(prisma);
+  await enforceExpiredVipTickets(prisma, vipSettings);
+  const schedule = evaluateVipSchedule(vipSettings);
+  if (!schedule.isServiceOpen) {
+    return {
+      status: 400,
+      error: schedule.reason || "VIP service is currently closed.",
     };
   }
 
@@ -409,13 +444,24 @@ export async function initializeVipPayment({ reference, returnUrl, callbackUrl, 
     };
   }
 
+  const allowedExtraHosts = [];
+  for (const envUrl of [process.env.FRONTEND_URL, process.env.BACKEND_URL]) {
+    if (envUrl) {
+      try {
+        allowedExtraHosts.push(new URL(envUrl).hostname.toLowerCase());
+      } catch {}
+    }
+  }
+  const safeReturnUrl = isAllowedRedirectUrl(returnUrl, allowedExtraHosts) ? returnUrl.trim() : undefined;
+  const safeCallbackUrl = isAllowedRedirectUrl(callbackUrl, allowedExtraHosts) ? callbackUrl.trim() : undefined;
+
   // 5. Call Chapa hosted checkout API (v1 transaction initialize)
   const initResult = await initializeHostedCheckout({
     amount: VIP_FEE,
     currency: VIP_CURRENCY,
     reference: merchantReference, // Sent as tx_ref
-    callbackUrl,
-    returnUrl,
+    callbackUrl: safeCallbackUrl,
+    returnUrl: safeReturnUrl,
     customer: {
       firstName,
       lastName,
@@ -788,12 +834,15 @@ export async function verifyVipPayment(reference) {
     // Fetch fresh ticket status inside transaction to prevent race conditions
     const freshTicket = await tx.vip_tickets.findUnique({
       where: { id: ticket.id },
-      select: { id: true, status: true, ticketCode: true, qrCodeUrl: true },
+      select: { id: true, status: true, ticketCode: true, qrCodeUrl: true, validFrom: true, expiresAt: true },
     });
 
     // Do NOT overwrite or demote tickets that have already advanced to QUEUED, SERVING, or USED
     const targetTicketStatus =
       freshTicket?.status === "PENDING" ? "CONFIRMED" : freshTicket?.status || "CONFIRMED";
+
+    const settingsForWindow = await getVipSettings(tx);
+    const validityWindow = computeTicketValidityWindow(settingsForWindow, verifiedAt);
 
     const updatedTicket = await tx.vip_tickets.update({
       where: { id: ticket.id },
@@ -801,6 +850,8 @@ export async function verifyVipPayment(reference) {
         status: targetTicketStatus,
         paymentRef: payment.merchantReference,
         qrCodeUrl: freshTicket?.qrCodeUrl || qrCodeUrl,
+        validFrom: freshTicket?.validFrom || validityWindow.validFrom,
+        expiresAt: freshTicket?.expiresAt || validityWindow.expiresAt,
         updatedAt: verifiedAt,
       },
     });

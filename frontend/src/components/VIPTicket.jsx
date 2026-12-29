@@ -405,8 +405,11 @@ const VIPTicket = () => {
       }
 
       if (result.success && result.data && result.data.checkoutUrl) {
-        console.log('Redirecting to checkout:', result.data.checkoutUrl);
-        window.location.href = result.data.checkoutUrl;
+        const parsedCheckout = new URL(result.data.checkoutUrl);
+        if (parsedCheckout.protocol !== 'https:') {
+          throw new Error('Unsafe payment checkout URL rejected.');
+        }
+        window.location.href = parsedCheckout.toString();
       } else {
         throw new Error('Invalid payment response from server');
       }
@@ -752,6 +755,12 @@ const VIPTicket = () => {
                 <span className="text-xs text-white/80 font-medium">
                   Hawassa MESOB Center
                 </span>
+                <a
+                  href="/vip"
+                  className="inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors"
+                >
+                  Open VIP App ↗
+                </a>
               </div>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight">
                 {step === 1 && (t.title || 'VIP Ticket Service')}

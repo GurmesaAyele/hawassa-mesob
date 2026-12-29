@@ -194,16 +194,7 @@ export async function webhookHandler(req, res) {
 
     if (!reference) {
       // Acknowledge receipt to stop retries if body is malformed
-      if (verifyResult.success) {
-      try {
-        broadcastQueueUpdate({
-          type: "PAYMENT_CONFIRMED",
-          reference: String(reference).trim(),
-        });
-      } catch {}
-    }
-
-    return res.status(200).json({
+      return res.status(200).json({
         received: true,
         message: "No transaction reference in webhook body; ignored.",
       });

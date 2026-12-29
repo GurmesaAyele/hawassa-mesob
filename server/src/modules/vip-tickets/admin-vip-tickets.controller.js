@@ -1,6 +1,18 @@
 import prisma from "../../config/db.js";
 import crypto from "crypto";
 import { broadcastQueueUpdate } from "../vip-dashboard/realtime.js";
+import {
+  computeTicketLifecycleDetails,
+  enforceExpiredVipTickets,
+  evaluateVipSchedule,
+  getEatDateTimeParts,
+  getVipSettings,
+  isValidTimeHHMM,
+  parseTimeToMinutes,
+  saveVipSettings,
+} from "./vip-settings.service.js";
+import { matchTicketReference } from "./vip-reference.utils.js";
+import { getTodayCapacityMetrics } from "./vip-queue.controller.js";
 
 // Allowed service-processing status transitions
 const STATUS_DB_TO_CLIENT = {
@@ -179,6 +191,8 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
         }))
     : undefined;
 
+  const lifecycle = computeTicketLifecycleDetails(ticket);
+
   return {
     id: ticket.id,
     reference: ticket.ticketCode,
@@ -190,7 +204,18 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
     purpose: ticket.purpose || null,
     vipFee: ticket.vipFee,
     currency: ticket.currency,
-    ticketStatus: ticket.status, // Existing queue/payment status ('CONFIRMED', 'PENDING', etc.)
+    ticketStatus: lifecycle.effectiveTicketStatus, // Existing queue/payment status ('CONFIRMED', 'EXPIRED', etc.)
+    lifecycleStatus: lifecycle.lifecycleStatus, // AVAILABLE | EXPIRED | CANCELLED | USED | PENDING
+    applicationDate: lifecycle.applicationDate,
+    validityStartDate: lifecycle.validityStartDate,
+    validityStartTime: lifecycle.validityStartTime,
+    validityStartEthiopianTime: lifecycle.validityStartEthiopianTime,
+    expirationDate: lifecycle.expirationDate,
+    expirationTime: lifecycle.expirationTime,
+    expirationEthiopianTime: lifecycle.expirationEthiopianTime,
+    validFrom: lifecycle.validFrom,
+    expiresAt: lifecycle.expiresAt,
+    expiredAt: lifecycle.expiredAt,
     status: serializeStatus(effectiveDbStatus), // Staff processing status ('pending' | 'in-progress' | 'completed')
     overallStatus: serializeStatus(ticket.serviceProcessingStatus),
     institutionId: staffInstitutionId || null,
@@ -203,6 +228,155 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
 }
 
 /**
+ * GET /api/admin/vip-tickets/settings
+ *
+ * Returns current VIP quota, schedule settings, today's metrics, and historical summary.
+ */
+export async function getAdminVipSettings(req, res) {
+  try {
+    const settings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, settings);
+    const schedule = evaluateVipSchedule(settings);
+    const metrics = await getTodayCapacityMetrics(prisma);
+
+    const [totalHistorical, expiredHistorical, cancelledHistorical, usedHistorical] = await Promise.all([
+      prisma.vip_tickets.count().catch(() => 0),
+      prisma.vip_tickets.count({ where: { status: "EXPIRED" } }).catch(() => 0),
+      prisma.vip_tickets.count({ where: { status: "CANCELLED" } }).catch(() => 0),
+      prisma.vip_tickets.count({ where: { status: "USED" } }).catch(() => 0),
+    ]);
+
+    const utilizationPercent =
+      metrics.dailyCapacity > 0
+        ? Math.min(100, Math.round((metrics.totalCapacityConsumed / metrics.dailyCapacity) * 100))
+        : 0;
+
+    return res.status(200).json({
+      success: true,
+      settings,
+      schedule,
+      metrics: {
+        ...metrics,
+        orderedToday: metrics.totalCapacityConsumed,
+        remainingQuota: metrics.placesRemaining,
+        utilizationPercent,
+      },
+      historical: {
+        totalTickets: totalHistorical,
+        expiredTickets: expiredHistorical,
+        cancelledTickets: cancelledHistorical,
+        completedTickets: usedHistorical,
+      },
+    });
+  } catch (error) {
+    console.error("[admin-vip-tickets] getAdminVipSettings error:", error);
+    return res.status(500).json({ error: "Failed to retrieve VIP ticket settings." });
+  }
+}
+
+/**
+ * PATCH /api/admin/vip-tickets/settings
+ *
+ * Manager-controlled VIP quota & schedule configuration (SUPER_ADMIN only).
+ * Validates safe quota reduction (cannot go below today's already ordered/active tickets)
+ * and broadcasts SSE update immediately.
+ */
+export async function updateAdminVipSettings(req, res) {
+  try {
+    const body = req.body || {};
+    const current = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, current);
+    const metrics = await getTodayCapacityMetrics(prisma);
+
+    const updates = {};
+
+    if (body.dailyQuota !== undefined) {
+      const parsedQuota = Number(body.dailyQuota);
+      if (!Number.isInteger(parsedQuota) || parsedQuota < 1 || parsedQuota > 2000) {
+        return res.status(400).json({
+          error: "Daily quota must be a whole number between 1 and 2000.",
+        });
+      }
+      if (parsedQuota < metrics.confirmedOrActiveCount) {
+        return res.status(400).json({
+          error: `Cannot reduce daily quota to ${parsedQuota} because ${metrics.confirmedOrActiveCount} ticket(s) have already been confirmed/queued today.`,
+        });
+      }
+      updates.dailyQuota = parsedQuota;
+    }
+
+    const nextOpen = body.openTime !== undefined ? String(body.openTime).trim() : current.openTime;
+    const nextClose = body.closeTime !== undefined ? String(body.closeTime).trim() : current.closeTime;
+
+    if (body.openTime !== undefined && !isValidTimeHHMM(nextOpen)) {
+      return res.status(400).json({ error: "openTime must be in HH:MM 24-hour format (e.g. 08:00)." });
+    }
+    if (body.closeTime !== undefined && !isValidTimeHHMM(nextClose)) {
+      return res.status(400).json({ error: "closeTime must be in HH:MM 24-hour format (e.g. 17:00)." });
+    }
+    if (parseTimeToMinutes(nextOpen) >= parseTimeToMinutes(nextClose)) {
+      return res.status(400).json({ error: "Opening time must be earlier than closing time." });
+    }
+    if (body.openTime !== undefined) updates.openTime = nextOpen;
+    if (body.closeTime !== undefined) updates.closeTime = nextClose;
+
+    if (body.workingDays !== undefined) {
+      if (!Array.isArray(body.workingDays) || body.workingDays.length === 0) {
+        return res.status(400).json({ error: "workingDays must be a non-empty array of weekday numbers (0-6)." });
+      }
+      const cleanDays = [...new Set(body.workingDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))];
+      if (cleanDays.length === 0) {
+        return res.status(400).json({ error: "workingDays must contain valid weekday indices (0=Sun..6=Sat)." });
+      }
+      updates.workingDays = cleanDays;
+    }
+
+    if (body.isOrderingEnabled !== undefined) {
+      updates.isOrderingEnabled = Boolean(body.isOrderingEnabled);
+    }
+
+    if (body.disabledReason !== undefined) {
+      updates.disabledReason = body.disabledReason ? String(body.disabledReason).trim().slice(0, 300) : null;
+    } else if (updates.isOrderingEnabled === true) {
+      updates.disabledReason = null;
+    }
+
+    const saved = await saveVipSettings(updates, req.user);
+    const updatedSchedule = evaluateVipSchedule(saved);
+    const updatedMetrics = await getTodayCapacityMetrics(prisma);
+
+    try {
+      broadcastQueueUpdate({
+        type: "VIP_SETTINGS_UPDATED",
+        dailyQuota: saved.dailyQuota,
+        placesRemaining: updatedMetrics.placesRemaining,
+        isOrderingEnabled: saved.isOrderingEnabled,
+        isServiceOpen: updatedSchedule.isServiceOpen,
+      });
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: "VIP ticket schedule and quota settings updated.",
+      settings: saved,
+      schedule: updatedSchedule,
+      metrics: {
+        ...updatedMetrics,
+        orderedToday: updatedMetrics.totalCapacityConsumed,
+        remainingQuota: updatedMetrics.placesRemaining,
+        utilizationPercent:
+          updatedMetrics.dailyCapacity > 0
+            ? Math.min(100, Math.round((updatedMetrics.totalCapacityConsumed / updatedMetrics.dailyCapacity) * 100))
+            : 0,
+      },
+    });
+  } catch (error) {
+    console.error("[admin-vip-tickets] updateAdminVipSettings error:", error);
+    return res.status(500).json({ error: "Failed to update VIP settings." });
+  }
+}
+
+/**
  * GET /api/admin/vip-tickets
  *
  * Dedicated admin list endpoint for Staff, Operator, and Super Admin.
@@ -212,8 +386,20 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
  */
 export async function listAdminVipTickets(req, res) {
   try {
-    const { page = 1, limit = 25, status, institutionId: queryInstitutionId, ticketStatus, includeUnconfirmed } = req.query;
+    const {
+      page = 1,
+      limit = 25,
+      status,
+      institutionId: queryInstitutionId,
+      ticketStatus,
+      lifecycleStatus,
+      search,
+      q,
+      includeUnconfirmed,
+    } = req.query;
     const currentUser = req.user;
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
 
     // Validate page
     const parsedPage = parseInt(page, 10);
@@ -283,21 +469,55 @@ export async function listAdminVipTickets(req, res) {
       where.serviceProcessingStatus = targetDbStatus;
     }
 
-    // 2. Verified VIP Orders Filter
-    // For staff: by default, show verified/paid tickets unless explicitly requested otherwise
+    // 2. Verified VIP Orders / Lifecycle Filter
+    // For staff: by default, show verified/paid/historical expired/cancelled tickets
+    const ALLOWED_TICKET_STATUSES = new Set([
+      "PENDING",
+      "CONFIRMED",
+      "QUEUED",
+      "SERVING",
+      "USED",
+      "EXPIRED",
+      "CANCELLED",
+    ]);
     const shouldFilterVerified = isStaff && includeUnconfirmed !== "true" && (!ticketStatus || ticketStatus === "verified");
-    if (shouldFilterVerified) {
+    if (lifecycleStatus && lifecycleStatus !== "all") {
+      const upperLife = String(lifecycleStatus).trim().toUpperCase();
+      if (upperLife === "AVAILABLE") {
+        where.status = { in: ["CONFIRMED", "QUEUED", "SERVING"] };
+      } else if (upperLife === "EXPIRED") {
+        where.status = "EXPIRED";
+      } else if (upperLife === "CANCELLED") {
+        where.status = "CANCELLED";
+      } else if (upperLife === "USED") {
+        where.status = "USED";
+      } else if (upperLife === "PENDING") {
+        where.status = "PENDING";
+      } else {
+        return res.status(400).json({
+          error: `Invalid lifecycleStatus '${lifecycleStatus}'. Allowed values: all, AVAILABLE, EXPIRED, CANCELLED, USED, PENDING.`,
+        });
+      }
+    } else if (shouldFilterVerified) {
       where.status = { in: VERIFIED_TICKET_STATUSES };
     } else if (ticketStatus && ticketStatus !== "all") {
-      where.status = ticketStatus.toUpperCase();
+      const upperTicketStatus = String(ticketStatus).trim().toUpperCase();
+      if (!ALLOWED_TICKET_STATUSES.has(upperTicketStatus)) {
+        return res.status(400).json({
+          error: `Invalid ticketStatus '${ticketStatus}'.`,
+        });
+      }
+      where.status = upperTicketStatus;
     }
 
-    // Run queries concurrently: tickets and total count
-    const [tickets, totalCount] = await Promise.all([
+    const rawSearch = (search || q || "").trim();
+
+    // Run queries concurrently: tickets and total count (when searching normalized refs, scan broader page then filter accurately)
+    const [ticketsRaw, totalCountRaw] = await Promise.all([
       prisma.vip_tickets.findMany({
         where,
-        take: safeLimit,
-        skip,
+        take: rawSearch ? 200 : safeLimit,
+        skip: rawSearch ? 0 : skip,
         orderBy: [
           { createdAt: "desc" },
           { id: "desc" },
@@ -306,6 +526,21 @@ export async function listAdminVipTickets(req, res) {
       }),
       prisma.vip_tickets.count({ where }),
     ]);
+
+    let tickets = ticketsRaw;
+    let totalCount = totalCountRaw;
+    if (rawSearch) {
+      const lowerSearch = rawSearch.toLowerCase();
+      const filtered = ticketsRaw.filter((t) => {
+        if (matchTicketReference(t.ticketCode, rawSearch).matched) return true;
+        if ((t.citizenName || "").toLowerCase().includes(lowerSearch)) return true;
+        if ((t.citizenPhone || "").toLowerCase().includes(lowerSearch)) return true;
+        if ((t.email || "").toLowerCase().includes(lowerSearch)) return true;
+        return false;
+      });
+      totalCount = filtered.length;
+      tickets = filtered.slice(skip, skip + safeLimit);
+    }
 
     // Compute Status Counts
     const statusCounts = {
@@ -351,6 +586,7 @@ export async function listAdminVipTickets(req, res) {
 
     // Format data with tenant privacy
     const formattedData = tickets.map((t) => formatAdminTicket(t, isStaff ? effectiveInstitutionId : null));
+    const todayMetrics = await getTodayCapacityMetrics(prisma);
 
     return res.status(200).json({
       data: formattedData,
@@ -361,6 +597,14 @@ export async function listAdminVipTickets(req, res) {
         totalPages: Math.ceil(totalCount / safeLimit),
         statusCounts,
         institutionId: effectiveInstitutionId,
+        dailySummary: {
+          dailyQuota: todayMetrics.dailyCapacity,
+          orderedToday: todayMetrics.totalCapacityConsumed,
+          remainingQuota: todayMetrics.placesRemaining,
+          expiredToday: todayMetrics.expiredToday,
+          cancelledToday: todayMetrics.cancelledToday,
+          completedToday: todayMetrics.completedCount,
+        },
       },
     });
   } catch (error) {

@@ -3,12 +3,30 @@ import {
   listAdminVipTickets,
   updateVipTicketServiceStatus,
   getAdminVipTicketById,
+  getAdminVipSettings,
+  updateAdminVipSettings,
 } from "./admin-vip-tickets.controller.js";
 import { authenticateAdmin, requireRole } from "../../middleware/auth.js";
 
 const router = express.Router();
 
 // ─── Protected VIP Tickets Management Endpoints for Staff & Admins ───────────
+
+// GET /api/admin/vip-tickets/settings - View dynamic quota, operating schedule & daily metrics
+router.get(
+  "/settings",
+  authenticateAdmin,
+  requireRole("SUPER_ADMIN", "STAFF"),
+  getAdminVipSettings
+);
+
+// PATCH /api/admin/vip-tickets/settings - Manager updates daily quota, hours, or ordering status
+router.patch(
+  "/settings",
+  authenticateAdmin,
+  requireRole("SUPER_ADMIN"),
+  updateAdminVipSettings
+);
 
 // GET /api/admin/vip-tickets - List VIP tickets with pagination, status filter, and counts
 router.get(

@@ -1,6 +1,8 @@
 # Dependencies
 node_modules/
 server/uploads/
+dist/
+frontend/dist/
 .pnp
 .pnp.js
 

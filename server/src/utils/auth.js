@@ -1,7 +1,27 @@
 import crypto from "crypto";
 import jwt from "jsonwebtoken";
 
-const JWT_SECRET = process.env.JWT_SECRET || "default_jwt_secret_key_change_in_production";
+const IS_PRODUCTION =
+  process.env.NODE_ENV === "production" ||
+  Boolean(process.env.RENDER) ||
+  Boolean(process.env.VERCEL);
+
+function resolveJwtSecret() {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured && configured !== "default_jwt_secret_key_change_in_production") {
+    return configured;
+  }
+  if (IS_PRODUCTION) {
+    throw new Error("FATAL: JWT_SECRET environment variable must be configured in production.");
+  }
+  // Ephemeral cryptographic secret for local development / offline unit tests only
+  if (!globalThis.__mesobDevJwtSecret) {
+    globalThis.__mesobDevJwtSecret = crypto.randomBytes(32).toString("hex");
+  }
+  return globalThis.__mesobDevJwtSecret;
+}
+
+const JWT_SECRET = resolveJwtSecret();
 const JWT_EXPIRES_IN = "24h";
 
 /**

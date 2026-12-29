@@ -11,6 +11,11 @@ import {
   getTodayDateRange,
 } from "../vip-tickets/vip-queue.controller.js";
 import { VIP_CONFIG } from "../institutions/vip.config.js";
+import {
+  enforceExpiredVipTickets,
+  evaluateVipSchedule,
+  getVipSettings,
+} from "../vip-tickets/vip-settings.service.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -85,8 +90,9 @@ function resolveLocale(req) {
 export async function getPublicVipDashboard(req, res) {
   try {
     const locale = resolveLocale(req);
-    const workingDay = isTodayWorkingDay();
-    const hoursCheck = isQueueWithinOperatingHours();
+    const settings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, settings);
+    const schedule = evaluateVipSchedule(settings);
 
     // 1. Fetch real-time queue metrics and progress
     const metrics = await getTodayCapacityMetrics(prisma);
@@ -541,7 +547,7 @@ export async function getPublicVipDashboard(req, res) {
       },
     }));
 
-    const isCenterOpen = workingDay.isWorkingDay && hoursCheck.isOpen;
+    const isCenterOpen = schedule.isServiceOpen;
     const isAcceptingCustomers = isCenterOpen && metrics.isCapacityAvailable;
 
     return res.status(200).json({
@@ -550,18 +556,22 @@ export async function getPublicVipDashboard(req, res) {
         center: {
           name: "Hawassa MESOB Center",
           isOpen: isCenterOpen,
-          workday: workingDay.isWorkingDay,
-          openingTime: VIP_QUEUE_CONFIG.QUEUE_OPEN_TIME,
-          closingTime: VIP_QUEUE_CONFIG.QUEUE_CLOSE_TIME,
-          timezone: VIP_QUEUE_CONFIG.TIMEZONE,
-          currentTime: hoursCheck.currentTime,
-          statusMessage: !workingDay.isWorkingDay
-            ? `Center is closed today: ${workingDay.reason}.`
-            : !hoursCheck.isOpen
-              ? hoursCheck.reason
-              : !metrics.isCapacityAvailable
-                ? `Center has reached maximum daily VIP capacity (${metrics.dailyCapacity} customers).`
-                : "Center is open and accepting VIP priority customers.",
+          workday: schedule.isWorkingDay,
+          isOrderingEnabled: schedule.isOrderingEnabled,
+          openingTime: schedule.openTime,
+          closingTime: schedule.closeTime,
+          ethiopianOpenTime: schedule.ethiopianOpenTime,
+          ethiopianCloseTime: schedule.ethiopianCloseTime,
+          displayWindow: schedule.displayWindow,
+          timezone: schedule.timezone,
+          currentTime: schedule.currentTime,
+          ethiopianCurrentTime: schedule.ethiopianCurrentTime,
+          serverTimeUtc: schedule.serverTimeUtc,
+          statusMessage: !isCenterOpen
+            ? schedule.reason
+            : !metrics.isCapacityAvailable
+              ? `Center has reached maximum daily VIP capacity (${metrics.dailyCapacity} customers).`
+              : "Center is open and accepting VIP priority customers.",
         },
         queue: {
           waiting: metrics.waitingCount,

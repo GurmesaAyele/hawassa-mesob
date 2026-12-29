@@ -15,6 +15,13 @@ import {
   normalizePhoneNumber,
 } from "./vip-tickets.controller.js";
 import { broadcastQueueUpdate } from "../vip-dashboard/realtime.js";
+import {
+  computeTicketValidityWindow,
+  enforceExpiredVipTickets,
+  evaluateVipSchedule,
+  getVipSettings,
+} from "./vip-settings.service.js";
+import { searchTicketsByReference } from "./vip-reference.utils.js";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -141,8 +148,31 @@ export async function getTodayCapacityMetrics(txOrPrisma = prisma) {
     },
   });
 
+  // 6. Expired & Cancelled counts for today
+  const [expiredToday, cancelledToday] = await Promise.all([
+    txOrPrisma.vip_tickets.count({
+      where: {
+        OR: [
+          { slotDate: { gte: startOfDay, lte: endOfDay } },
+          { queueDate: { gte: startOfDay, lte: endOfDay } },
+        ],
+        status: "EXPIRED",
+      },
+    }).catch(() => 0),
+    txOrPrisma.vip_tickets.count({
+      where: {
+        OR: [
+          { slotDate: { gte: startOfDay, lte: endOfDay } },
+          { queueDate: { gte: startOfDay, lte: endOfDay } },
+        ],
+        status: "CANCELLED",
+      },
+    }).catch(() => 0),
+  ]);
+
+  const settings = await getVipSettings(txOrPrisma);
   const totalCapacityConsumed = confirmedOrActiveCount + activeReservationsCount;
-  const dailyCapacity = VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
+  const dailyCapacity = settings.dailyQuota || VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
   const placesRemaining = Math.max(0, dailyCapacity - totalCapacityConsumed);
   const isCapacityAvailable = placesRemaining > 0;
 
@@ -152,6 +182,7 @@ export async function getTodayCapacityMetrics(txOrPrisma = prisma) {
     endOfDay,
     dailyCapacity,
     totalCapacityConsumed,
+    orderedToday: totalCapacityConsumed,
     confirmedOrActiveCount,
     activeReservationsCount,
     placesRemaining,
@@ -160,6 +191,8 @@ export async function getTodayCapacityMetrics(txOrPrisma = prisma) {
     servingCount,
     completedCount,
     completedToday: completedCount,
+    expiredToday,
+    cancelledToday,
     totalQueuedToday: waitingCount + servingCount + completedCount,
   };
 }
@@ -487,19 +520,18 @@ export async function completeVipService(ticketIdOrCode, txOrPrisma = prisma) {
  */
 export async function checkQueueAvailability(req, res) {
   try {
-    const workingDay = isTodayWorkingDay();
-    const hoursCheck = isQueueWithinOperatingHours();
+    const settings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, settings);
+    const schedule = evaluateVipSchedule(settings);
     const metrics = await getTodayCapacityMetrics(prisma);
     const progress = await getQueueProgressStatus(metrics, prisma);
 
-    const isServiceOpenToday = workingDay.isWorkingDay && hoursCheck.isOpen;
+    const isServiceOpenToday = schedule.isServiceOpen;
     const acceptingCustomers = isServiceOpenToday && metrics.isCapacityAvailable;
 
     let reason = null;
-    if (!workingDay.isWorkingDay) {
-      reason = `VIP service is closed today: ${workingDay.reason}. Please return on the next working day.`;
-    } else if (!hoursCheck.isOpen) {
-      reason = hoursCheck.reason;
+    if (!schedule.isServiceOpen) {
+      reason = schedule.reason;
     } else if (!metrics.isCapacityAvailable) {
       reason = `VIP queue has reached today's maximum capacity of ${metrics.dailyCapacity} customers. All capacity is currently utilized or reserved. Please return on the next working day.`;
     }
@@ -513,28 +545,19 @@ export async function checkQueueAvailability(req, res) {
 
     if (rawLookup && typeof rawLookup === "string" && rawLookup.trim()) {
       const cleanRef = rawLookup.trim();
-      const ticket = await prisma.vip_tickets.findFirst({
-        where: {
-          OR: [{ ticketCode: cleanRef }, { id: cleanRef }],
-        },
-        select: {
-          id: true,
-          ticketCode: true,
-          status: true,
-          queueNumber: true,
-          queueDate: true,
-          checkedInAt: true,
-          servedAt: true,
-          completedAt: true,
-          paymentRef: true,
-        },
+      const searchRes = await searchTicketsByReference(prisma, cleanRef, {
+        minPartialLength: 5,
       });
+      const ticket = searchRes.exactMatch;
 
       if (!ticket) {
         ticketLookup = {
           found: false,
           reference: cleanRef,
-          message: "No VIP ticket found matching the provided reference.",
+          ambiguous: searchRes.ambiguous,
+          message: searchRes.ambiguous
+            ? "Multiple applications match that prefix. Please enter additional characters."
+            : "No VIP ticket found matching the provided reference.",
         };
       } else {
         targetTicketStatus = ticket.status;
@@ -632,9 +655,17 @@ export async function checkQueueAvailability(req, res) {
       available: acceptingCustomers,
       reason,
       isOpenToday: isServiceOpenToday,
-      isWorkingDay: workingDay.isWorkingDay,
+      isWorkingDay: schedule.isWorkingDay,
+      isWithinOperatingHours: schedule.isWithinOperatingHours,
+      isOrderingEnabled: schedule.isOrderingEnabled,
+      disabledReason: schedule.disabledReason,
+      serverTimeUtc: schedule.serverTimeUtc,
+      timezone: schedule.timezone,
       placesRemaining: metrics.placesRemaining,
       dailyCapacity: metrics.dailyCapacity,
+      orderedToday: metrics.totalCapacityConsumed,
+      expiredToday: metrics.expiredToday,
+      cancelledToday: metrics.cancelledToday,
       customersWaiting: metrics.waitingCount,
       customersServing: metrics.servingCount,
       customersCompletedToday: metrics.completedCount,
@@ -650,17 +681,23 @@ export async function checkQueueAvailability(req, res) {
       customersAhead,
       ticketLookup,
       operatingHours: {
-        isOpen: hoursCheck.isOpen,
-        currentTime: hoursCheck.currentTime,
-        openTime: hoursCheck.openTime,
-        closeTime: hoursCheck.closeTime,
-        reason: hoursCheck.reason,
+        isOpen: schedule.isWithinOperatingHours,
+        isServiceOpen: schedule.isServiceOpen,
+        currentTime: schedule.currentTime,
+        ethiopianCurrentTime: schedule.ethiopianCurrentTime,
+        openTime: schedule.openTime,
+        closeTime: schedule.closeTime,
+        ethiopianOpenTime: schedule.ethiopianOpenTime,
+        ethiopianCloseTime: schedule.ethiopianCloseTime,
+        displayWindow: schedule.displayWindow,
+        reason: schedule.reason,
       },
       workingDay: {
-        isWorkingDay: workingDay.isWorkingDay,
-        date: workingDay.todayStr,
-        dayName: workingDay.dayName,
-        reason: workingDay.reason,
+        isWorkingDay: schedule.isWorkingDay,
+        date: schedule.todayStr,
+        dayName: schedule.dayName,
+        workingDays: schedule.workingDays,
+        reason: schedule.reason,
       },
       waitingTime,
       waitingTimeInfo,
@@ -674,6 +711,8 @@ export async function checkQueueAvailability(req, res) {
         customersServing: metrics.servingCount,
         completedToday: metrics.completedCount,
         customersCompletedToday: metrics.completedCount,
+        expiredToday: metrics.expiredToday,
+        cancelledToday: metrics.cancelledToday,
         totalQueuedToday: metrics.totalQueuedToday,
         totalCapacityConsumed: metrics.totalCapacityConsumed,
         dailyCapacity: metrics.dailyCapacity,
@@ -714,25 +753,20 @@ export async function reserveCapacity(req, res) {
     }
 
     const cleanId = rawId.trim();
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
+    const schedule = evaluateVipSchedule(vipSettings);
 
-    // 1. Operating day check
-    const workingDay = isTodayWorkingDay();
-    if (!workingDay.isWorkingDay) {
+    // 1. Authoritative operating schedule check (days, hours, manager toggle)
+    if (!schedule.isServiceOpen) {
       return res.status(400).json({
-        error: `VIP service is closed today: ${workingDay.reason}. Capacity reservations are only accepted on operating days.`,
-      });
-    }
-
-    // 2. Operating hours check
-    const hoursCheck = isQueueWithinOperatingHours();
-    if (!hoursCheck.isOpen) {
-      return res.status(400).json({
-        error: hoursCheck.reason,
+        error: schedule.reason || "VIP service is currently closed.",
       });
     }
 
     const { startOfDay, endOfDay, todayStr } = getTodayDateRange();
     const now = new Date();
+    const validityWindow = computeTicketValidityWindow(vipSettings, now);
 
     // 3. Concurrency-protected transaction using PostgreSQL advisory lock
     const result = await prisma.$transaction(async (tx) => {
@@ -742,12 +776,12 @@ export async function reserveCapacity(req, res) {
         todayStr
       );
 
-      // Find the ticket
-      const ticket = await tx.vip_tickets.findFirst({
-        where: {
-          OR: [{ id: cleanId }, { ticketCode: cleanId }],
-        },
-      });
+      const freshSettings = await getVipSettings(tx);
+      const effectiveQuota = freshSettings.dailyQuota || VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
+
+      // Find the ticket (supports normalized reference)
+      const searchRes = await searchTicketsByReference(tx, cleanId, { minPartialLength: 99 });
+      const ticket = searchRes.exactMatch;
 
       if (!ticket) {
         return { error: "VIP ticket application not found.", status: 404 };
@@ -765,9 +799,9 @@ export async function reserveCapacity(req, res) {
       }
 
       // Check current status
-      if (ticket.status === "CANCELLED") {
+      if (ticket.status === "CANCELLED" || ticket.status === "EXPIRED") {
         return {
-          error: "This application has been cancelled and cannot reserve VIP capacity.",
+          error: `This application is ${ticket.status} and cannot reserve VIP capacity.`,
           status: 400,
         };
       }
@@ -844,9 +878,9 @@ export async function reserveCapacity(req, res) {
       }
 
       const totalConsumed = confirmedCount + activeReservations;
-      if (totalConsumed >= VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY) {
+      if (totalConsumed >= effectiveQuota) {
         return {
-          error: `VIP queue has reached today's maximum capacity of ${VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY} customers. No additional reservations can be accepted today.`,
+          error: `VIP queue has reached today's maximum capacity of ${effectiveQuota} customers. No additional reservations can be accepted today.`,
           status: 503,
         };
       }
@@ -868,6 +902,8 @@ export async function reserveCapacity(req, res) {
         where: { id: ticket.id },
         data: {
           slotDate: startOfDay,
+          validFrom: ticket.validFrom || validityWindow.validFrom,
+          expiresAt: ticket.expiresAt || validityWindow.expiresAt,
           paymentRef: reservationPayload,
           updatedAt: now,
         },
@@ -875,7 +911,7 @@ export async function reserveCapacity(req, res) {
 
       const placesRemainingAfter = Math.max(
         0,
-        VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY - (totalConsumed + 1)
+        effectiveQuota - (totalConsumed + 1)
       );
 
       return {
@@ -883,6 +919,7 @@ export async function reserveCapacity(req, res) {
         reservationToken,
         reservedAt: now,
         expiresAt,
+        dailyQuota: effectiveQuota,
         holdMinutes: VIP_QUEUE_CONFIG.RESERVATION_HOLD_MINUTES,
         expiresInSeconds: VIP_QUEUE_CONFIG.RESERVATION_HOLD_MINUTES * 60,
         placesRemaining: placesRemainingAfter,
@@ -894,15 +931,7 @@ export async function reserveCapacity(req, res) {
     }
 
     if (result.alreadyConfirmed) {
-      try {
-      broadcastQueueUpdate({
-        type: "TICKET_CHECKED_IN",
-        ticketCode: updated.ticketCode,
-        queueNumber,
-      });
-    } catch {}
-
-    return res.status(200).json({
+      return res.status(200).json({
         success: true,
         alreadyConfirmed: true,
         message: result.message,
@@ -914,15 +943,7 @@ export async function reserveCapacity(req, res) {
     }
 
     if (result.alreadyReserved) {
-      try {
-      broadcastQueueUpdate({
-        type: "TICKET_CHECKED_IN",
-        ticketCode: updated.ticketCode,
-        queueNumber,
-      });
-    } catch {}
-
-    return res.status(200).json({
+      return res.status(200).json({
         success: true,
         alreadyReserved: true,
         message: `An active VIP capacity reservation is already held for this application. Holds expire in ${result.reservation.expiresInSeconds} seconds.`,
@@ -934,13 +955,21 @@ export async function reserveCapacity(req, res) {
           expiresAt: result.reservation.expiresAt,
           expiresInSeconds: result.reservation.expiresInSeconds,
           queueDate: todayStr,
-          dailyCapacity: VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY,
+          dailyCapacity: vipSettings.dailyQuota,
           vipFee: VIP_CONFIG.DEFAULT_FEE,
           currency: VIP_CONFIG.DEFAULT_CURRENCY,
           nextStep: "Proceed to payment. If payment is not completed before expiration, capacity is automatically released.",
         },
       });
     }
+
+    try {
+      broadcastQueueUpdate({
+        type: "CAPACITY_RESERVED",
+        ticketCode: result.ticket.ticketCode,
+        placesRemaining: result.placesRemaining,
+      });
+    } catch {}
 
     return res.status(201).json({
       success: true,
@@ -954,7 +983,7 @@ export async function reserveCapacity(req, res) {
         holdMinutes: result.holdMinutes,
         expiresInSeconds: result.expiresInSeconds,
         queueDate: todayStr,
-        dailyCapacity: VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY,
+        dailyCapacity: result.dailyQuota,
         placesRemaining: result.placesRemaining,
         vipFee: VIP_CONFIG.DEFAULT_FEE,
         currency: VIP_CONFIG.DEFAULT_CURRENCY,
@@ -984,6 +1013,12 @@ export async function releaseCapacity(req, res) {
     if (!rawId || typeof rawId !== "string" || !rawId.trim()) {
       return res.status(400).json({
         error: "Validation failed: Ticket ID or application reference is required to release capacity.",
+      });
+    }
+
+    if (!req.user && (!rawPhone || typeof rawPhone !== "string" || !rawPhone.trim())) {
+      return res.status(400).json({
+        error: "Validation failed: Registered phone number is required to release a capacity hold.",
       });
     }
 
@@ -1077,20 +1112,19 @@ export async function enqueueVipTicket(req, res) {
     }
 
     const cleanId = rawId.trim();
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
+    const schedule = evaluateVipSchedule(vipSettings);
 
-    // 1. Working day check
-    const workingDay = isTodayWorkingDay();
-    if (!workingDay.isWorkingDay) {
+    if (!schedule.isWorkingDay) {
       return res.status(400).json({
-        error: `VIP queue is not available today: ${workingDay.reason}`,
+        error: schedule.reason || "VIP queue is closed today.",
       });
     }
 
-    // 2. Operating hours check
-    const hoursCheck = isQueueWithinOperatingHours();
-    if (!hoursCheck.isOpen) {
+    if (!schedule.isWithinOperatingHours) {
       return res.status(400).json({
-        error: hoursCheck.reason,
+        error: schedule.reason || "VIP queue is outside operating hours.",
       });
     }
 
@@ -1104,14 +1138,18 @@ export async function enqueueVipTicket(req, res) {
         todayStr
       );
 
-      const ticket = await tx.vip_tickets.findFirst({
-        where: {
-          OR: [{ id: cleanId }, { ticketCode: cleanId }],
-        },
-      });
+      const searchRes = await searchTicketsByReference(tx, cleanId, { minPartialLength: 99 });
+      const ticket = searchRes.exactMatch;
 
       if (!ticket) {
         return { error: "VIP ticket not found.", status: 404 };
+      }
+
+      if (ticket.status === "EXPIRED") {
+        return {
+          error: "This VIP ticket has expired and can no longer join the walk-in queue.",
+          status: 400,
+        };
       }
 
       if (ticket.status === "QUEUED" || ticket.status === "SERVING") {
@@ -1150,6 +1188,8 @@ export async function enqueueVipTicket(req, res) {
       }
 
       // Check daily capacity under the advisory lock
+      const freshSettings = await getVipSettings(tx);
+      const effectiveQuota = freshSettings.dailyQuota || VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
       const totalQueued = await tx.vip_tickets.count({
         where: {
           queueDate: { gte: startOfDay, lte: endOfDay },
@@ -1157,9 +1197,9 @@ export async function enqueueVipTicket(req, res) {
         },
       });
 
-      if (totalQueued >= VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY) {
+      if (totalQueued >= effectiveQuota) {
         return {
-          error: `VIP queue has reached today's maximum capacity of ${VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY}. Please return on the next working day.`,
+          error: `VIP queue has reached today's maximum capacity of ${effectiveQuota}. Please return on the next working day.`,
           status: 503,
         };
       }
@@ -1409,8 +1449,9 @@ export async function getQueueStatus(req, res) {
       });
     }
 
-    const workingDay = isTodayWorkingDay();
-    const hoursCheck = isQueueWithinOperatingHours();
+    const settings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, settings);
+    const schedule = evaluateVipSchedule(settings);
     const metrics = await getTodayCapacityMetrics(prisma);
     const progress = await getQueueProgressStatus(metrics, prisma);
 
@@ -1452,14 +1493,20 @@ export async function getQueueStatus(req, res) {
       success: true,
       queue: {
         date: metrics.todayStr,
-        isWorkingDay: workingDay.isWorkingDay,
-        isOpen: hoursCheck.isOpen,
+        isWorkingDay: schedule.isWorkingDay,
+        isOpen: schedule.isServiceOpen,
+        isOrderingEnabled: schedule.isOrderingEnabled,
+        serverTimeUtc: schedule.serverTimeUtc,
         isQueueProgressing: progress.isQueueProgressing,
         progressStatusMessage: progress.progressStatusMessage,
         operatingHours: {
-          openTime: hoursCheck.openTime,
-          closeTime: hoursCheck.closeTime,
-          currentTime: hoursCheck.currentTime,
+          openTime: schedule.openTime,
+          closeTime: schedule.closeTime,
+          ethiopianOpenTime: schedule.ethiopianOpenTime,
+          ethiopianCloseTime: schedule.ethiopianCloseTime,
+          displayWindow: schedule.displayWindow,
+          currentTime: schedule.currentTime,
+          ethiopianCurrentTime: schedule.ethiopianCurrentTime,
         },
         counts: {
           waiting: metrics.waitingCount,
