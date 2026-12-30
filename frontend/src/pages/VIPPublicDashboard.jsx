@@ -46,14 +46,18 @@ const TRANSLATIONS = {
   },
 };
 
-export default function VIPPublicDashboard() {
-  const [language, setLanguage] = useState('English');
+export default function VIPPublicDashboard({ embedded = false, externalLanguage = null } = {}) {
+  const [language, setLanguage] = useState(externalLanguage || 'English');
   const [dashboardData, setDashboardData] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showAllDesks, setShowAllDesks] = useState(true);
 
   // Sync Language
   useEffect(() => {
+    if (externalLanguage && TRANSLATIONS[externalLanguage]) {
+      setLanguage(externalLanguage);
+      return;
+    }
     const saved = localStorage.getItem('language');
     if (saved && TRANSLATIONS[saved]) setLanguage(saved);
 
@@ -63,7 +67,7 @@ export default function VIPPublicDashboard() {
 
     window.addEventListener('languageChange', handleLangChange);
     return () => window.removeEventListener('languageChange', handleLangChange);
-  }, []);
+  }, [externalLanguage]);
 
   const t = TRANSLATIONS[language] || TRANSLATIONS.English;
   const locale = getLocaleCode(language);
@@ -182,7 +186,7 @@ export default function VIPPublicDashboard() {
   const displayedDesks = showAllDesks ? staffCounters : pendingDesks;
 
   return (
-    <div className={`queue-tv-screen ${isFullscreen ? 'is-fullscreen' : ''}`}>
+    <div className={`queue-tv-screen ${embedded ? 'is-embedded' : ''} ${isFullscreen ? 'is-fullscreen' : ''}`}>
       {/* ─── 0. Office Background Image (mesob.jpg) with Soft Blue Tint ─── */}
       <img
         src={mesobOfficeBg}

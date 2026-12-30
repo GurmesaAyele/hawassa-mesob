@@ -50,6 +50,26 @@
   overflow: hidden;
 }
 
+/* Embedded desktop Live Queue mode inside VIPTicket modal */
+.queue-tv-screen.is-embedded {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: auto;
+  min-height: 680px;
+  z-index: 1;
+  border-radius: 1.5rem;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+.queue-tv-screen.is-embedded.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 99999;
+  border-radius: 0;
+}
+
 /* ─── Layer 1: Background Office Image (mesob.jpg) with Blue Overlay ─── */
 .queue-bg-office-layer {
   position: absolute;
