@@ -6,10 +6,11 @@ export default function VipSplashScreen({ language = "English", onFinish }) {
   const t = VIP_STRINGS[language] || VIP_STRINGS.English;
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setFading(true), 850);
+    // Splash stays for 5 seconds to welcome customers to Hawassa City MESOB Center VIP Services
+    const fadeTimer = setTimeout(() => setFading(true), 4700);
     const doneTimer = setTimeout(() => {
       onFinish?.();
-    }, 1130);
+    }, 5000);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);
@@ -21,11 +22,11 @@ export default function VipSplashScreen({ language = "English", onFinish }) {
       className={`fixed inset-0 z-[200] bg-[#24458F] flex flex-col items-center justify-between px-6 py-12 select-none transition-opacity duration-300 ${
         fading ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
-      aria-label="Hawassa MESOB VIP Welcome Screen"
+      aria-label="Hawassa City MESOB Center VIP Welcome Screen"
     >
       {/* Top welcome header & gold VIP pill matching splash_screen.dart */}
       <div className="mt-8 flex flex-col items-center text-center">
-        <h1 className="text-white text-[24px] sm:text-[26px] font-black leading-[1.22] tracking-[0.01em]">
+        <h1 className="text-white text-[24px] sm:text-[26px] font-black leading-[1.24] tracking-[0.01em]">
           {t.welcomeHeaderLine1}
           <br />
           {t.welcomeHeaderLine2}
@@ -35,13 +36,13 @@ export default function VipSplashScreen({ language = "English", onFinish }) {
         </span>
       </div>
 
-      {/* Exact dead-center logo + title matching splash_screen.dart */}
+      {/* Exact dead-center Flutter emblem matching splash_emblem.png & splash_screen.dart */}
       <div className="flex flex-col items-center justify-center">
-        <div className="w-[172px] h-[172px] rounded-full overflow-hidden shadow-xl">
+        <div className="w-[172px] h-[172px] rounded-full overflow-hidden">
           <img
-            src="/favicon.png"
+            src="/icons/splash_emblem.png"
             alt="Hawassa MESOB Logo"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-cover scale-[1.03]"
           />
         </div>
         <p className="mt-[18px] text-white text-[24px] font-black tracking-[1px] text-center">
@@ -52,7 +53,7 @@ export default function VipSplashScreen({ language = "English", onFinish }) {
         </p>
       </div>
 
-      {/* Bottom loading spinner matching splash_screen.dart */}
+      {/* Bottom gold spinner matching splash_screen.dart */}
       <div className="mb-2 flex flex-col items-center">
         <div className="h-[22px] w-[22px] animate-spin rounded-full border-[2.4px] border-[#CB9D2A] border-t-transparent" />
       </div>

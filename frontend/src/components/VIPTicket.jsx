@@ -1,11 +1,20 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { API_CONFIG, getLocaleCode, resolveLocalizedValue } from '../config/api';
+import { usePwaInstallPrompt, useScopedPwa } from '../utils/pwa';
+import InstallAppButton from './pwa/InstallAppButton';
+import {
+  clearAllVipSelectionState,
+  getLocalizedUnavailableInfo,
+  loadActiveVipSelection,
+  persistSelectionForCheckout,
+  saveActiveVipSelection,
+} from '../utils/vipScheduleMessages';
 import Navbar from './Navbar';
 import InstitutionCard from './InstitutionCard';
 import InstitutionModal from './InstitutionModal';
 
 const VIPTicket = () => {
-  // Restore flow state from sessionStorage / localStorage so page refresh doesn't lose step or services
+  // Restore flow state from sessionStorage only within active tab session
   const [isOpen, setIsOpen] = useState(() => {
     try {
       return sessionStorage.getItem('vip_flow_is_open') === 'true';
@@ -13,6 +22,11 @@ const VIPTicket = () => {
       return false;
     }
   });
+  useScopedPwa(isOpen ? 'vip' : null);
+  const { isInstalled } = usePwaInstallPrompt();
+  const [availability, setAvailability] = useState(null);
+  const [unavailablePopup, setUnavailablePopup] = useState(null);
+  const autoShownClosedRef = useRef(false);
   const [language, setLanguage] = useState('English');
   const [step, setStep] = useState(() => {
     try {
@@ -37,19 +51,10 @@ const VIPTicket = () => {
   const [institutionsLoading, setInstitutionsLoading] = useState(false);
   const [selectedInstitution, setSelectedInstitution] = useState(null);
   const [vipSearchQuery, setVipSearchQuery] = useState('');
-  const [selectedServices, setSelectedServices] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem('vip_flow_selected_services') || localStorage.getItem('vip_selected_services');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch (e) {}
-    return [];
-  });
+  const [selectedServices, setSelectedServices] = useState(() => loadActiveVipSelection(false));
   const [showInstitutionModal, setShowInstitutionModal] = useState(false);
 
-  // Form Data
+  // Form Data (do not pre-fill previous visitors' info across sessions)
   const [formData, setFormData] = useState(() => {
     try {
       const saved = sessionStorage.getItem('vip_flow_form_data');
@@ -59,8 +64,8 @@ const VIPTicket = () => {
       }
     } catch (e) {}
     return {
-      citizenName: localStorage.getItem('vip_citizen_name') || '',
-      citizenPhone: localStorage.getItem('vip_citizen_phone') || '',
+      citizenName: '',
+      citizenPhone: '',
       citizenEmail: '',
       serviceId: '',
       purpose: ''
@@ -94,27 +99,59 @@ const VIPTicket = () => {
     return () => window.removeEventListener('languageChange', handleLanguageChange);
   }, []);
 
-  // Save flow state across browser refreshes so user never loses their page or selected services
+  // Save flow state only within active tab session (short-lived, today-only)
   useEffect(() => {
     try {
       sessionStorage.setItem('vip_flow_is_open', isOpen ? 'true' : 'false');
       sessionStorage.setItem('vip_flow_step', step.toString());
       sessionStorage.setItem('vip_flow_services_minimized', isServicesMinimized ? 'true' : 'false');
-      sessionStorage.setItem('vip_flow_selected_services', JSON.stringify(selectedServices));
+      saveActiveVipSelection(selectedServices);
       sessionStorage.setItem('vip_flow_form_data', JSON.stringify(formData));
-      if (selectedServices.length > 0) {
-        localStorage.setItem('vip_selected_services', JSON.stringify(selectedServices));
-      }
-      if (formData.citizenName) {
-        localStorage.setItem('vip_citizen_name', formData.citizenName);
-      }
-      if (formData.citizenPhone) {
-        localStorage.setItem('vip_citizen_phone', formData.citizenPhone);
-      }
     } catch (e) {
       console.warn('Failed to sync VIP flow state to storage:', e);
     }
   }, [isOpen, step, isServicesMinimized, selectedServices, formData]);
+
+  // Clear stale personal form keys left by older versions
+  useEffect(() => {
+    try {
+      localStorage.removeItem('vip_citizen_name');
+      localStorage.removeItem('vip_citizen_phone');
+    } catch (e) {}
+  }, []);
+
+  const isServiceOpen = availability?.acceptingCustomers ?? true;
+
+  const fetchAvailability = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/queue/availability`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAvailability(data);
+        if (!data.acceptingCustomers && !autoShownClosedRef.current) {
+          autoShownClosedRef.current = true;
+          setUnavailablePopup(getLocalizedUnavailableInfo(data, language));
+        } else if (data.acceptingCustomers) {
+          autoShownClosedRef.current = false;
+        }
+      }
+    } catch (err) {
+      console.warn('Unable to check VIP schedule availability:', err);
+    }
+  }, [language]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoShownClosedRef.current = false;
+      setUnavailablePopup(null);
+      return;
+    }
+    fetchAvailability();
+    const timer = setInterval(fetchAvailability, 20000);
+    return () => clearInterval(timer);
+  }, [isOpen, fetchAvailability]);
 
   // Listen for openVipTicket events from public dashboard or buttons
   useEffect(() => {
@@ -197,6 +234,10 @@ const VIPTicket = () => {
   };
 
   const toggleServiceSelection = (service) => {
+    if (!isServiceOpen) {
+      setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+      return;
+    }
     setSelectedServices((prev) => {
       const exists = prev.find(s => s.id === service.id);
       if (exists) {
@@ -217,6 +258,10 @@ const VIPTicket = () => {
   };
 
   const handleInstitutionClick = (institution) => {
+    if (!isServiceOpen) {
+      setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+      return;
+    }
     setSelectedInstitution(institution);
     setShowInstitutionModal(true);
   };
@@ -279,6 +324,11 @@ const VIPTicket = () => {
   const handleFormSubmit = async (e) => {
     e.preventDefault();
 
+    if (!isServiceOpen) {
+      setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+      return;
+    }
+
     if (!validateForm()) {
       return;
     }
@@ -329,9 +379,7 @@ const VIPTicket = () => {
         console.log('Existing active VIP application found:', reference);
         setApplicationReference(reference);
         localStorage.setItem('vip_application_reference', reference);
-        if (selectedServices && selectedServices.length > 0) {
-          localStorage.setItem('vip_selected_services', JSON.stringify(selectedServices));
-        }
+        persistSelectionForCheckout(selectedServices);
         await initializePayment(reference);
         return;
       }
@@ -348,15 +396,7 @@ const VIPTicket = () => {
         setApplicationReference(reference);
         setApplicationData(result.data);
         localStorage.setItem('vip_application_reference', reference);
-        if (selectedServices && selectedServices.length > 0) {
-          localStorage.setItem('vip_selected_services', JSON.stringify(selectedServices));
-        }
-        if (formData.citizenName) {
-          localStorage.setItem('vip_citizen_name', formData.citizenName);
-        }
-        if (formData.citizenPhone) {
-          localStorage.setItem('vip_citizen_phone', formData.citizenPhone);
-        }
+        persistSelectionForCheckout(selectedServices);
 
         // Initialize payment
         await initializePayment(reference);
@@ -438,6 +478,7 @@ const VIPTicket = () => {
           setStep(4);
           setIsPolling(false);
           localStorage.removeItem('vip_application_reference');
+          clearAllVipSelectionState();
         } else if (result.data.isPending) {
           return true;
         } else if (result.data.canRetry) {
@@ -464,13 +505,7 @@ const VIPTicket = () => {
 
   const handleClose = () => {
     setIsOpen(false);
-    try {
-      sessionStorage.removeItem('vip_flow_is_open');
-      sessionStorage.removeItem('vip_flow_step');
-      sessionStorage.removeItem('vip_flow_services_minimized');
-      sessionStorage.removeItem('vip_flow_selected_services');
-      sessionStorage.removeItem('vip_flow_form_data');
-    } catch (e) {}
+    clearAllVipSelectionState();
     setTimeout(() => {
       setStep(1);
       setSelectedServices([]);
@@ -671,12 +706,6 @@ const VIPTicket = () => {
     if (Array.isArray(selectedServices)) {
       selectedServices.forEach(add);
     }
-    try {
-      const stored = JSON.parse(localStorage.getItem('vip_selected_services') || '[]');
-      if (Array.isArray(stored)) {
-        stored.forEach(add);
-      }
-    } catch (e) {}
     return list;
   })();
 
@@ -748,19 +777,16 @@ const VIPTicket = () => {
           {/* Top Title & Close */}
           <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5 mb-2">
+              <div className="flex flex-wrap items-center gap-2.5 mb-2">
                 <span className="px-3 py-1 rounded-full text-xs font-black tracking-wider uppercase bg-[#CB9D2A] text-slate-900 shadow-sm">
                   VIP FAST TRACK
                 </span>
                 <span className="text-xs text-white/80 font-medium">
                   Hawassa MESOB Center
                 </span>
-                <a
-                  href="/vip"
-                  className="inline-flex items-center gap-1 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 px-2.5 py-0.5 text-[11px] font-bold text-white transition-colors"
-                >
-                  Open VIP App ↗
-                </a>
+                {!isInstalled && (
+                  <InstallAppButton variant="vip" compact label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight">
                 {step === 1 && (t.title || 'VIP Ticket Service')}
@@ -788,59 +814,63 @@ const VIPTicket = () => {
             </button>
           </div>
 
-          {/* Stepper Navigation */}
-          <div className="mt-6 pt-5 border-t border-white/15 flex items-center gap-2 sm:gap-4 overflow-x-auto text-xs sm:text-sm">
+          {/* Stepper Navigation (zero horizontal scrollbar overlap on mobile) */}
+          <div className="mt-6 pt-5 border-t border-white/15 grid grid-cols-3 gap-1.5 sm:flex sm:items-center sm:gap-3 text-xs sm:text-sm">
             <button
               onClick={() => setStep(1)}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+              className={`min-w-0 flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg font-medium transition-colors ${
                 step === 1
                   ? 'bg-white text-slate-900 font-bold shadow'
                   : 'bg-white/10 hover:bg-white/20 text-white'
               }`}
             >
-              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${
+              <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${
                 step > 1 ? 'bg-emerald-500 text-white' : (step === 1 ? 'bg-[#CB9D2A] text-slate-900' : 'bg-white/30 text-white')
               }`}>
                 {step > 1 ? '✓' : '1'}
               </span>
-              <span>1. {t.selectServices || 'Select Services'}</span>
+              <span className="truncate">{t.selectServices || 'Services'}</span>
               {selectedServices.length > 0 && (
-                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-[#CB9D2A] text-slate-900">
+                <span className="shrink-0 px-1.5 py-0.2 rounded-full text-[10px] font-black bg-[#CB9D2A] text-slate-900">
                   {selectedServices.length}
                 </span>
               )}
             </button>
 
-            <span className="text-white/40">›</span>
+            <span className="hidden sm:inline text-white/40">›</span>
 
             <button
               onClick={() => {
+                if (!isServiceOpen) {
+                  setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+                  return;
+                }
                 if (selectedServices.length > 0) setStep(2);
               }}
               disabled={selectedServices.length === 0}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium transition-colors ${
+              className={`min-w-0 flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg font-medium transition-colors ${
                 step === 2
                   ? 'bg-white text-slate-900 font-bold shadow'
                   : (selectedServices.length > 0 ? 'bg-white/10 hover:bg-white/20 text-white' : 'opacity-40 cursor-not-allowed text-white/60')
               }`}
             >
-              <span className={`w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold ${
+              <span className={`w-5 h-5 shrink-0 rounded-full flex items-center justify-center text-xs font-bold ${
                 step > 2 ? 'bg-emerald-500 text-white' : (step === 2 ? 'bg-[#CB9D2A] text-slate-900' : 'bg-white/30 text-white')
               }`}>
                 {step > 2 ? '✓' : '2'}
               </span>
-              <span>2. {t.applicationForm || 'Application Form'}</span>
+              <span className="truncate">{t.applicationForm || 'Application'}</span>
             </button>
 
-            <span className="text-white/40">›</span>
+            <span className="hidden sm:inline text-white/40">›</span>
 
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg font-medium ${
+            <div className={`min-w-0 flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-lg font-medium ${
               step >= 3 ? 'bg-white text-slate-900 font-bold shadow' : 'opacity-40 text-white/60'
             }`}>
-              <span className="w-5 h-5 rounded-full bg-white/30 text-white flex items-center justify-center text-xs font-bold">
+              <span className="w-5 h-5 shrink-0 rounded-full bg-white/30 text-white flex items-center justify-center text-xs font-bold">
                 {step === 4 ? '✓' : '3'}
               </span>
-              <span>3. {t.vipFee || 'Payment & Pass'}</span>
+              <span className="truncate">{t.vipFee || 'Payment & Pass'}</span>
             </div>
           </div>
         </div>
@@ -866,6 +896,38 @@ const VIPTicket = () => {
                 </div>
               ) : (
                 <>
+                  {/* Visible VIP App Install Bar on the actual VIP Ticket page */}
+                  {!isInstalled && (
+                    <div className="max-w-2xl mx-auto mb-5 rounded-2xl border border-[#CB9D2A]/50 bg-white dark:bg-[#1E293B] px-4 py-3 flex items-center justify-between gap-3 shadow-sm">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img src="/icons/vip-192.png?v=3" alt="Hawassa MESOB VIP" className="w-10 h-10 rounded-xl shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                            Install VIP App
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                            Install directly to your phone with the mobile VIP Ticket experience
+                          </p>
+                        </div>
+                      </div>
+                      <InstallAppButton variant="vip" label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
+                    </div>
+                  )}
+
+                  {/* Localized Closed / Out-of-Hours Notice */}
+                  {availability && !availability.acceptingCustomers && (
+                    <button
+                      type="button"
+                      onClick={() => setUnavailablePopup(getLocalizedUnavailableInfo(availability, language))}
+                      className="max-w-2xl mx-auto w-full mb-5 rounded-2xl border border-red-400/50 bg-red-500/10 px-4 py-3 text-left flex items-center justify-between gap-3 text-red-700 dark:text-red-300"
+                    >
+                      <span className="text-xs sm:text-sm font-bold">
+                        {getLocalizedUnavailableInfo(availability, language)?.title || availability.reason}
+                      </span>
+                      <span className="text-xs font-extrabold underline shrink-0">Details</span>
+                    </button>
+                  )}
+
                   {/* Hero-styled Search Bar for VIP Institutions & Services */}
                   <div className="max-w-2xl mx-auto mb-8 sm:mb-10">
                     <div className="relative">
@@ -1740,6 +1802,39 @@ const VIPTicket = () => {
           onServiceToggle={toggleServiceSelection}
           onProceed={handleProceedToForm}
         />
+      )}
+
+      {/* Localized Out-of-Hours / Closed / Quota Full Popup */}
+      {unavailablePopup && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setUnavailablePopup(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl p-6 shadow-2xl border bg-white dark:bg-[#1E293B] border-red-300 dark:border-red-500/40 text-slate-900 dark:text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-red-500/15 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-3">
+              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <h3 className="text-center text-base font-black">{unavailablePopup.title}</h3>
+            <p className="mt-2 text-center text-xs sm:text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              {unavailablePopup.message}
+            </p>
+            <div className="mt-3 rounded-xl px-3 py-2 text-center text-xs font-bold bg-[#294491]/10 dark:bg-black/25 text-[#294491] dark:text-[#E6CA65]">
+              {unavailablePopup.hoursLine}
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnavailablePopup(null)}
+              className="mt-4 w-full rounded-xl bg-[#294491] text-white font-extrabold text-sm py-2.5 shadow-sm hover:opacity-95"
+            >
+              {unavailablePopup.ctaLabel || 'Understood'}
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -7,8 +7,9 @@ const PWA_CONFIGS = {
     swScope: "/vip",
     themeColor: "#24458F",
     appleTitle: "MESOB VIP",
-    appleIcon: "/icons/vip-192.png",
-    title: "Hawassa MESOB VIP Ticket",
+    appleIcon: "/icons/vip-192.png?v=3",
+    faviconIcon: "/icons/vip-192.png?v=3",
+    title: "Hawassa MESOB VIP",
   },
   admin: {
     manifestHref: "/admin-manifest.json",
@@ -17,6 +18,7 @@ const PWA_CONFIGS = {
     themeColor: "#172C60",
     appleTitle: "MESOB Admin",
     appleIcon: "/icons/admin-192.png",
+    faviconIcon: "/icons/admin-192.png",
     title: "Hawassa MESOB Admin Console",
   },
 };
@@ -88,21 +90,24 @@ function setOrUpdateLink(rel, href, selectorExtra = "") {
 }
 
 /**
- * Activates the scoped manifest, metadata, and Service Worker ONLY for
- * the selected PWA flavor ("vip" or "admin"). Never registers a PWA manifest
- * on the general Mesob Portal landing page.
+ * Activates the scoped manifest, icon, metadata, and Service Worker ONLY when
+ * flavor is "vip" or "admin". When flavor is null/undefined, leaves the general
+ * Mesob Portal landing page without any install manifest.
  */
 export function useScopedPwa(flavor) {
   useEffect(() => {
-    const cfg = PWA_CONFIGS[flavor];
+    const cfg = flavor ? PWA_CONFIGS[flavor] : null;
     if (!cfg || typeof document === "undefined") return;
 
     const prevTitle = document.title;
+    const prevFavicon = document.querySelector('link[rel="icon"]')?.getAttribute("href");
+    const prevAppleIcon = document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href");
+
     document.title = cfg.title;
 
-    // Bind dedicated manifest & mobile web-app tags
     const manifestEl = setOrUpdateLink("manifest", cfg.manifestHref);
     manifestEl.setAttribute("data-mesob-pwa", flavor);
+    setOrUpdateLink("icon", cfg.faviconIcon);
     setOrUpdateLink("apple-touch-icon", cfg.appleIcon);
     setOrUpdateMeta("theme-color", cfg.themeColor);
     setOrUpdateMeta("apple-mobile-web-app-capable", "yes");
@@ -124,7 +129,6 @@ export function useScopedPwa(flavor) {
               }
             });
           });
-          // Periodically check for updated app bundles
           updateTimer = window.setInterval(() => {
             registration.update().catch(() => {});
           }, 5 * 60 * 1000);
@@ -136,6 +140,8 @@ export function useScopedPwa(flavor) {
 
     return () => {
       document.title = prevTitle;
+      if (prevFavicon) setOrUpdateLink("icon", prevFavicon);
+      if (prevAppleIcon) setOrUpdateLink("apple-touch-icon", prevAppleIcon);
       if (updateTimer) clearInterval(updateTimer);
       const currentManifest = document.querySelector(`link[rel="manifest"][data-mesob-pwa="${flavor}"]`);
       if (currentManifest) {
@@ -148,6 +154,7 @@ export function useScopedPwa(flavor) {
 export function usePwaInstallPrompt() {
   const [canPromptNative, setCanPromptNative] = useState(() => Boolean(deferredInstallPrompt));
   const [isInstalled, setIsInstalled] = useState(() => isRunningStandalonePwa());
+  const [justInstalled, setJustInstalled] = useState(false);
   const isIOS = detectIosDevice();
 
   useEffect(() => {
@@ -155,7 +162,13 @@ export function usePwaInstallPrompt() {
       setCanPromptNative(Boolean(deferredInstallPrompt));
       setIsInstalled(isRunningStandalonePwa());
     };
+    const onAppInstalled = () => {
+      setJustInstalled(true);
+      sync();
+    };
+
     promptListeners.add(sync);
+    window.addEventListener("appinstalled", onAppInstalled);
 
     const mediaQuery = window.matchMedia?.("(display-mode: standalone)");
     const onDisplayChange = () => setIsInstalled(isRunningStandalonePwa());
@@ -167,6 +180,7 @@ export function usePwaInstallPrompt() {
 
     return () => {
       promptListeners.delete(sync);
+      window.removeEventListener("appinstalled", onAppInstalled);
       if (mediaQuery?.removeEventListener) {
         mediaQuery.removeEventListener("change", onDisplayChange);
       }
@@ -182,6 +196,7 @@ export function usePwaInstallPrompt() {
       const choice = await deferredInstallPrompt.userChoice;
       if (choice?.outcome === "accepted") {
         deferredInstallPrompt = null;
+        setJustInstalled(true);
         notifyPromptListeners();
       }
       return choice || { outcome: "dismissed" };
@@ -193,6 +208,8 @@ export function usePwaInstallPrompt() {
   return {
     canPromptNative,
     isInstalled,
+    justInstalled,
+    clearJustInstalled: () => setJustInstalled(false),
     isIOS,
     triggerInstall,
   };

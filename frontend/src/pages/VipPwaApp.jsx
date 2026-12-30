@@ -7,6 +7,13 @@ import VipPassCard from "../components/vip/VipPassCard";
 import VipSplashScreen from "../components/vip/VipSplashScreen";
 import { InstitutionServicesDrawer, LiveQueueTab, MyPassesTab } from "../components/vip/VipSubScreens";
 import { VIP_STRINGS } from "../components/vip/vipStrings";
+import {
+  clearAllVipSelectionState,
+  getLocalizedUnavailableInfo,
+  loadActiveVipSelection,
+  persistSelectionForCheckout,
+  saveActiveVipSelection,
+} from "../utils/vipScheduleMessages";
 
 const LIGHT_CARD_COLORS = [
   "#DDFBE8", "#FFF0DC", "#F4E8FF", "#FCE3E4", "#FFF8C7", "#FFF8C7", "#CFF8F1",
@@ -52,6 +59,8 @@ export default function VipPwaApp() {
 
   // Live Schedule & Availability synchronized with server time
   const [availability, setAvailability] = useState(null);
+  const [unavailablePopup, setUnavailablePopup] = useState(null);
+  const autoShownClosedRef = useRef(false);
   const [dashboardData, setDashboardData] = useState(null);
   const [dashboardError, setDashboardError] = useState("");
   const serverClockOffsetRef = useRef(0);
@@ -63,15 +72,15 @@ export default function VipPwaApp() {
   const [instError, setInstError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [activeInstitution, setActiveInstitution] = useState(null);
-  const [selectedServices, setSelectedServices] = useState(() => readStoredJson("vip_selected_services", []));
+  const [selectedServices, setSelectedServices] = useState(() => loadActiveVipSelection(isReturningFromPayment));
   const [cartExpanded, setCartExpanded] = useState(false);
   const [servicesMinimized, setServicesMinimized] = useState(false);
 
-  // Application Form
-  const [citizenName, setCitizenName] = useState(() => localStorage.getItem("vip_citizen_name") || "");
-  const [citizenPhone, setCitizenPhone] = useState(() => localStorage.getItem("vip_citizen_phone") || "");
-  const [citizenEmail, setCitizenEmail] = useState(() => localStorage.getItem("vip_citizen_email") || "");
-  const [purpose, setPurpose] = useState(() => localStorage.getItem("vip_citizen_purpose") || "");
+  // Application Form (never pre-fill another customer's name/phone from persistent localStorage)
+  const [citizenName, setCitizenName] = useState("");
+  const [citizenPhone, setCitizenPhone] = useState("");
+  const [citizenEmail, setCitizenEmail] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
@@ -82,20 +91,9 @@ export default function VipPwaApp() {
   const [savedPasses, setSavedPasses] = useState(() => readStoredJson("vip_saved_passes", []));
   const [modalTicket, setModalTicket] = useState(null);
 
-  // My Passes: Phone OTP & Quick Reference
-  const [trackPhone, setTrackPhone] = useState(() => localStorage.getItem("vip_citizen_phone") || "");
-  const [otpRequested, setOtpRequested] = useState(false);
-  const [otpInput, setOtpInput] = useState("");
-  const [otpRefFallback, setOtpRefFallback] = useState("");
-  const [devOtpHint, setDevOtpHint] = useState("");
-  const [otpBusy, setOtpBusy] = useState(false);
-  const [otpError, setOtpError] = useState("");
-  const [trackingToken, setTrackingToken] = useState(() => sessionStorage.getItem("vip_phone_track_token") || "");
-  const [verifiedPhoneTickets, setVerifiedPhoneTickets] = useState([]);
-  const [verifiedFilter, setVerifiedFilter] = useState("");
-
+  // My Passes: Quick Reference + Phone Verification
   const [quickRef, setQuickRef] = useState("");
-  const [quickPhone, setQuickPhone] = useState(() => localStorage.getItem("vip_citizen_phone") || "");
+  const [quickPhone, setQuickPhone] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState("");
   const [quickMatches, setQuickMatches] = useState([]);
@@ -113,10 +111,19 @@ export default function VipPwaApp() {
   }, [isDark]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("vip_selected_services", JSON.stringify(selectedServices));
-    } catch {}
+    saveActiveVipSelection(selectedServices);
   }, [selectedServices]);
+
+  useEffect(() => {
+    if (!isReturningFromPayment) {
+      try {
+        localStorage.removeItem("vip_citizen_name");
+        localStorage.removeItem("vip_citizen_phone");
+        localStorage.removeItem("vip_citizen_email");
+        localStorage.removeItem("vip_citizen_purpose");
+      } catch {}
+    }
+  }, [isReturningFromPayment]);
 
   const updateSyncedClockLabel = useCallback((offsetMs = serverClockOffsetRef.current) => {
     try {
@@ -227,32 +234,14 @@ export default function VipPwaApp() {
     };
   }, [fetchLiveState, updateSyncedClockLabel]);
 
-  const refreshVerifiedTickets = useCallback(async (queryFilter = verifiedFilter) => {
-    if (!trackingToken) return;
-    try {
-      const qs = queryFilter ? `?q=${encodeURIComponent(queryFilter)}` : "";
-      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/phone-tracking/tickets${qs}`, {
-        headers: { "x-vip-tracking-token": trackingToken },
-        cache: "no-store",
-      });
-      if (res.status === 401) {
-        sessionStorage.removeItem("vip_phone_track_token");
-        setTrackingToken("");
-        setVerifiedPhoneTickets([]);
-        return;
-      }
-      if (res.ok) {
-        const json = await res.json();
-        setVerifiedPhoneTickets(json.tickets || []);
-      }
-    } catch {}
-  }, [trackingToken, verifiedFilter]);
-
   useEffect(() => {
-    if (trackingToken && activeTab === 1) {
-      refreshVerifiedTickets(verifiedFilter);
+    if (availability && !availability.acceptingCustomers && activeTab === 0 && step === 1 && !showSplash && !autoShownClosedRef.current) {
+      autoShownClosedRef.current = true;
+      setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+    } else if (availability?.acceptingCustomers) {
+      autoShownClosedRef.current = false;
     }
-  }, [trackingToken, activeTab, verifiedFilter, refreshVerifiedTickets]);
+  }, [availability, activeTab, step, showSplash, language]);
 
   // Payment callback handling inside /vip
   useEffect(() => {
@@ -288,7 +277,7 @@ export default function VipPwaApp() {
           setStep(4);
           setPaymentChecking(false);
           setSelectedServices([]);
-          localStorage.removeItem("vip_selected_services");
+          clearAllVipSelectionState();
           setSearchParams({}, { replace: true });
           fetchLiveState();
           return;
@@ -317,6 +306,9 @@ export default function VipPwaApp() {
   }, [searchParams, setSearchParams, upsertSavedPass, fetchLiveState]);
 
   const isServiceOpen = availability?.acceptingCustomers ?? true;
+  const openUnavailableModal = useCallback(() => {
+    setUnavailablePopup(getLocalizedUnavailableInfo(availability, language));
+  }, [availability, language]);
   const trimmedSearch = searchQuery.trim().toLowerCase();
 
   const filteredInstitutions = useMemo(() => {
@@ -346,6 +338,10 @@ export default function VipPwaApp() {
   }, [institutions, trimmedSearch, language]);
 
   const toggleServiceSelection = (service, inst) => {
+    if (!isServiceOpen) {
+      openUnavailableModal();
+      return;
+    }
     setSelectedServices((prev) => {
       if (prev.some((s) => s.id === service.id)) {
         return prev.filter((s) => s.id !== service.id);
@@ -365,7 +361,8 @@ export default function VipPwaApp() {
     e.preventDefault();
     setSubmitError("");
     if (availability && !availability.acceptingCustomers) {
-      setSubmitError(availability.reason || "VIP service is currently unavailable.");
+      openUnavailableModal();
+      setSubmitError(getLocalizedUnavailableInfo(availability, language)?.message || availability.reason || "VIP service is currently unavailable.");
       return;
     }
     if (selectedServices.length === 0) {
@@ -374,10 +371,6 @@ export default function VipPwaApp() {
     }
     setSubmitBusy(true);
     try {
-      localStorage.setItem("vip_citizen_name", citizenName.trim());
-      localStorage.setItem("vip_citizen_phone", citizenPhone.trim());
-      localStorage.setItem("vip_citizen_email", citizenEmail.trim());
-      localStorage.setItem("vip_citizen_purpose", purpose.trim());
       localStorage.setItem("vip_pwa_origin", "1");
 
       const createRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}`, {
@@ -424,6 +417,7 @@ export default function VipPwaApp() {
         throw new Error("Unsafe payment checkout URL rejected.");
       }
 
+      persistSelectionForCheckout(selectedServices);
       fetchLiveState();
       window.location.href = parsedCheckout.toString();
     } catch (err) {
@@ -435,68 +429,18 @@ export default function VipPwaApp() {
 
   const handleBackToHome = () => {
     setSelectedServices([]);
+    setCitizenName("");
+    setCitizenPhone("");
+    setCitizenEmail("");
     setPurpose("");
     setCartExpanded(false);
     setActivePass(null);
     setPaymentError("");
     setSubmitError("");
-    localStorage.removeItem("vip_selected_services");
-    localStorage.removeItem("vip_citizen_purpose");
+    clearAllVipSelectionState();
     setStep(1);
     setActiveTab(0);
     fetchLiveState();
-  };
-
-  const handleRequestOtp = async (e) => {
-    e.preventDefault();
-    setOtpError("");
-    setDevOtpHint("");
-    setOtpBusy(true);
-    try {
-      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/phone-tracking/request-otp`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: trackPhone.trim() }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Failed to send verification code.");
-      setOtpRequested(true);
-      if (json.devOtp) setDevOtpHint(json.devOtp);
-    } catch (err) {
-      setOtpError(err.message);
-    } finally {
-      setOtpBusy(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e) => {
-    e.preventDefault();
-    setOtpError("");
-    setOtpBusy(true);
-    try {
-      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/phone-tracking/verify-otp`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          phone: trackPhone.trim(),
-          otp: otpInput.trim() || undefined,
-          reference: otpRefFallback.trim() || undefined,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json?.error || "Verification failed.");
-      sessionStorage.setItem("vip_phone_track_token", json.trackingToken);
-      setTrackingToken(json.trackingToken);
-      setVerifiedPhoneTickets(json.tickets || []);
-      (json.tickets || []).forEach(upsertSavedPass);
-      setOtpInput("");
-      setOtpRefFallback("");
-      setOtpRequested(false);
-    } catch (err) {
-      setOtpError(err.message);
-    } finally {
-      setOtpBusy(false);
-    }
   };
 
   const handleQuickTrack = async (e) => {
@@ -545,8 +489,8 @@ export default function VipPwaApp() {
         }}
       >
         <div className="mx-auto max-w-3xl px-[14px] py-[10px] flex items-center gap-[10px]">
-          <div className="w-12 h-12 shrink-0 rounded-full border-[1.5px] border-white/45 shadow-[0_0_6px_rgba(0,0,0,0.25)] overflow-hidden animate-[spin_8s_linear_infinite]">
-            <img src="/favicon.png" alt="Hawassa MESOB" className="w-full h-full object-cover" />
+          <div className="w-12 h-12 shrink-0 rounded-full bg-[#24458F] ring-[1.5px] ring-white/55 shadow-[0_0_6px_rgba(0,0,0,0.25)] overflow-hidden flex items-center justify-center animate-[spin_8s_linear_infinite]">
+            <img src="/icons/splash_emblem.png" alt="Hawassa MESOB" className="w-full h-full rounded-full object-cover scale-[1.04]" />
           </div>
 
           <div className="min-w-0 flex-1">
@@ -562,7 +506,7 @@ export default function VipPwaApp() {
 
           {/* Install button ONLY when not yet installed in standalone mode */}
           {!isInstalled && (
-            <InstallAppButton variant="vip" compact label={t.installApp} appName="Hawassa MESOB VIP Ticket" />
+            <InstallAppButton variant="vip" compact label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
           )}
 
           {/* Circular Sun / Moon button matching mesob_header.dart */}
@@ -666,52 +610,58 @@ export default function VipPwaApp() {
                 </div>
                 <p className="mt-1 text-[12.5px] text-white/85 line-clamp-2">{headerSubtitle}</p>
 
-                {/* Stepper Pills matching vip_booking_screen.dart */}
-                <div className="mt-3 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {/* Stepper Pills matching vip_booking_screen.dart (zero-scroll responsive grid so text never overlaps a scrollbar) */}
+                <div className="mt-3 grid grid-cols-3 gap-1.5">
                   {[
                     { num: 1, label: t.step1Label, active: step === 1, completed: step > 1, enabled: step !== 4, badge: selectedServices.length },
-                    { num: 2, label: t.step2Label, active: step === 2, completed: step > 2, enabled: step !== 4 && selectedServices.length > 0, badge: 0 },
+                    { num: 2, label: t.step2Label, active: step === 2, completed: step > 2, enabled: step !== 4 && selectedServices.length > 0 && isServiceOpen, badge: 0 },
                     { num: 3, label: t.step3Label, active: step >= 3, completed: step === 4, enabled: step >= 3, badge: 0 },
-                  ].map((s, idx) => (
-                    <div key={s.num} className="flex items-center gap-1.5 shrink-0">
-                      {idx > 0 && <span className="text-white/55 text-base">›</span>}
-                      <button
-                        type="button"
-                        disabled={!s.enabled}
-                        onClick={() => s.enabled && s.num <= 2 && setStep(s.num)}
-                        className={`inline-flex items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 transition-opacity ${
-                          !s.enabled ? "opacity-45 cursor-not-allowed" : ""
-                        } ${s.active ? "bg-white text-[#0F172A]" : "bg-white/14 text-white"}`}
+                  ].map((s) => (
+                    <button
+                      key={s.num}
+                      type="button"
+                      disabled={!s.enabled}
+                      onClick={() => s.enabled && s.num <= 2 && setStep(s.num)}
+                      className={`min-w-0 w-full inline-flex items-center justify-center gap-1.5 rounded-[10px] px-2 py-1.5 transition-opacity ${
+                        !s.enabled ? "opacity-45 cursor-not-allowed" : ""
+                      } ${s.active ? "bg-white text-[#0F172A]" : "bg-white/14 text-white"}`}
+                    >
+                      <span
+                        className={`w-[18px] h-[18px] shrink-0 rounded-full flex items-center justify-center text-[10px] font-black ${
+                          s.completed
+                            ? "bg-[#10B981] text-white"
+                            : s.active
+                              ? "bg-[#CB9D2A] text-[#0F172A]"
+                              : "bg-white/30 text-white"
+                        }`}
                       >
-                        <span
-                          className={`w-[19px] h-[19px] rounded-full flex items-center justify-center text-[10.5px] font-black ${
-                            s.completed
-                              ? "bg-[#10B981] text-white"
-                              : s.active
-                                ? "bg-[#CB9D2A] text-[#0F172A]"
-                                : "bg-white/30 text-white"
-                          }`}
-                        >
-                          {s.completed ? "✓" : s.num}
+                        {s.completed ? "✓" : s.num}
+                      </span>
+                      <span className={`text-[11px] sm:text-[12px] truncate ${s.active ? "font-extrabold" : "font-semibold"}`}>{s.label}</span>
+                      {s.badge > 0 && (
+                        <span className="shrink-0 rounded-full bg-[#CB9D2A] text-[#0F172A] px-1.5 text-[10px] font-black">
+                          {s.badge}
                         </span>
-                        <span className={`text-[12px] ${s.active ? "font-extrabold" : "font-semibold"}`}>{s.label}</span>
-                        {s.badge > 0 && (
-                          <span className="rounded-full bg-[#CB9D2A] text-[#0F172A] px-1.5 text-[10px] font-black">
-                            {s.badge}
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                      )}
+                    </button>
                   ))}
                 </div>
               </div>
             </div>
 
-            {/* Subtle Schedule Closed Notice ONLY when closed/paused */}
+            {/* Subtle Schedule Closed Notice ONLY when closed/paused (clickable to open localized explanation popup) */}
             {availability && !availability.acceptingCustomers && (
-              <div className="mx-4 mt-3 rounded-[14px] border border-[#EF4444]/40 bg-[#EF4444]/10 px-3.5 py-2.5 text-xs font-semibold text-[#EF4444]">
-                {availability.reason || t.closedStatus} {serverDisplayClock ? `• ${serverDisplayClock}` : ""}
-              </div>
+              <button
+                type="button"
+                onClick={openUnavailableModal}
+                className="mx-4 mt-3 w-[calc(100%-2rem)] text-left rounded-[14px] border border-[#EF4444]/40 bg-[#EF4444]/10 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-semibold text-[#EF4444]"
+              >
+                <span>
+                  {getLocalizedUnavailableInfo(availability, language)?.title || availability.reason || t.closedStatus}{" "}
+                  {serverDisplayClock ? `• ${serverDisplayClock}` : ""}
+                </span>
+                <span className="shrink-0 underline font-extrabold">?</span>
+              </button>
             )}
 
             {/* Install App Banner shown in browser ONLY when not installed as standalone PWA */}
@@ -722,15 +672,15 @@ export default function VipPwaApp() {
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img src="/icons/vip-192.png" alt="VIP Icon" className="w-9 h-9 rounded-xl shrink-0" />
+                  <img src="/icons/vip-192.png?v=3" alt="VIP Icon" className="w-9 h-9 rounded-xl shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">Install Hawassa MESOB VIP</p>
+                    <p className="text-xs font-extrabold truncate">Install VIP App</p>
                     <p className={`text-[10.5px] truncate ${isDark ? "text-white/60" : "text-[#64748B]"}`}>
                       Same full-screen VIP app on your phone
                     </p>
                   </div>
                 </div>
-                <InstallAppButton variant="vip" label={t.installApp} appName="Hawassa MESOB VIP Ticket" />
+                <InstallAppButton variant="vip" label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
               </div>
             )}
 
@@ -873,9 +823,17 @@ export default function VipPwaApp() {
                         <button
                           key={inst.id}
                           type="button"
-                          onClick={() => setActiveInstitution(inst)}
+                          onClick={() => {
+                            if (!isServiceOpen) {
+                              openUnavailableModal();
+                              return;
+                            }
+                            setActiveInstitution(inst);
+                          }}
                           style={{ backgroundColor: bg }}
                           className={`relative rounded-[20px] p-3.5 min-h-[168px] flex flex-col items-center justify-center text-center shadow-sm active:scale-[0.98] transition-transform border ${
+                            !isServiceOpen ? "opacity-65" : ""
+                          } ${
                             countInInst > 0
                               ? "border-[#CB9D2A] border-[2.2px]"
                               : isDark
@@ -1250,27 +1208,6 @@ export default function VipPwaApp() {
             isDark={isDark}
             savedPasses={savedPasses}
             onOpenPass={(pass) => setModalTicket(pass)}
-            trackPhone={trackPhone}
-            setTrackPhone={setTrackPhone}
-            otpRequested={otpRequested}
-            otpInput={otpInput}
-            setOtpInput={setOtpInput}
-            otpRefFallback={otpRefFallback}
-            setOtpRefFallback={setOtpRefFallback}
-            devOtpHint={devOtpHint}
-            otpBusy={otpBusy}
-            otpError={otpError}
-            trackingToken={trackingToken}
-            verifiedPhoneTickets={verifiedPhoneTickets}
-            verifiedFilter={verifiedFilter}
-            setVerifiedFilter={setVerifiedFilter}
-            onRequestOtp={handleRequestOtp}
-            onVerifyOtp={handleVerifyOtp}
-            onSwitchPhone={() => {
-              sessionStorage.removeItem("vip_phone_track_token");
-              setTrackingToken("");
-              setVerifiedPhoneTickets([]);
-            }}
             quickRef={quickRef}
             setQuickRef={setQuickRef}
             quickPhone={quickPhone}
@@ -1455,6 +1392,43 @@ export default function VipPwaApp() {
                 showZoomToolbar={false}
               />
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Localized Out-of-Hours / Closed / Quota Full Popup */}
+      {unavailablePopup && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setUnavailablePopup(null)}
+        >
+          <div
+            className={`w-full max-w-sm rounded-[24px] p-5 shadow-2xl border ${
+              isDark
+                ? "bg-[#1E293B] border-[#EF4444]/45 text-white"
+                : "bg-white border-[#EF4444]/30 text-[#0F172A]"
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl bg-[#EF4444]/15 text-[#EF4444] flex items-center justify-center mx-auto mb-3">
+              <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <h3 className="text-center text-base font-black">{unavailablePopup.title}</h3>
+            <p className={`mt-2 text-center text-xs leading-relaxed ${isDark ? "text-white/80" : "text-[#475569]"}`}>
+              {unavailablePopup.message}
+            </p>
+            <div className={`mt-3 rounded-xl px-3 py-2 text-center text-[11px] font-bold ${isDark ? "bg-black/25 text-[#E6CA65]" : "bg-[#294491]/8 text-[#294491]"}`}>
+              {unavailablePopup.hoursLine}
+            </div>
+            <button
+              type="button"
+              onClick={() => setUnavailablePopup(null)}
+              className="mt-4 w-full rounded-[14px] bg-[#294491] text-white font-extrabold text-sm py-2.5 shadow-sm active:scale-[0.98]"
+            >
+              {unavailablePopup.ctaLabel || "Understood"}
+            </button>
           </div>
         </div>
       )}

@@ -2,8 +2,8 @@ export const VIP_STRINGS = {
   English: {
     shortLabel: "EN",
     appTitle: "Hawassa MESOB VIP",
-    welcomeHeaderLine1: "Welcome to Hawassa MESOB",
-    welcomeHeaderLine2: "VIP Service",
+    welcomeHeaderLine1: "Welcome to Hawassa City",
+    welcomeHeaderLine2: "MESOB Center VIP Services",
     centerName: "Hawassa MESOB Center",
     vipFastTrack: "VIP FAST TRACK",
     title: "VIP Ticket Service",
@@ -102,8 +102,8 @@ export const VIP_STRINGS = {
   Amharic: {
     shortLabel: "አማ",
     appTitle: "የሀዋሳ መሶብ ቪአይፒ",
-    welcomeHeaderLine1: "እንኳን ወደ ሀዋሳ መሶብ",
-    welcomeHeaderLine2: "ቪአይፒ አገልግሎት በደህና መጡ",
+    welcomeHeaderLine1: "እንኳን ወደ ሀዋሳ ከተማ መሶብ",
+    welcomeHeaderLine2: "ማዕከል ቪአይፒ አገልግሎት በደህና መጡ",
     centerName: "የሀዋሳ መሶብ ማዕከል",
     vipFastTrack: "ቪአይፒ ፈጣን አገልግሎት",
     title: "ቪአይፒ ትኬት አገልግሎት",
@@ -202,8 +202,8 @@ export const VIP_STRINGS = {
   Sidama: {
     shortLabel: "SID",
     appTitle: "Hawassa MESOB VIP",
-    welcomeHeaderLine1: "Hawassa MESOB VIP Owaante",
-    welcomeHeaderLine2: "Dagginanni Keere",
+    welcomeHeaderLine1: "Hawassa Katama MESOB",
+    welcomeHeaderLine2: "VIP Owaante Dagginanni Keere",
     centerName: "Hawassa MESOB Seentera",
     vipFastTrack: "VIP FURGISSI OWAANTE",
     title: "VIP Tiketi Oosate",
