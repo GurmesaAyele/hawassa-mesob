@@ -1,9 +1,9 @@
 /* Hawassa MESOB Customer VIP Ticket PWA Service Worker (Scope: /vip) */
-const CACHE_NAME = "mesob-vip-pwa-shell-v3";
+const CACHE_NAME = "mesob-vip-pwa-shell-v4";
 const STATIC_ASSETS = [
-  "/vip-manifest.json",
-  "/icons/vip-192.png?v=3",
-  "/icons/vip-512.png?v=3",
+  "/icons/vip-192.png?v=4",
+  "/icons/vip-512.png?v=4",
+  "/icons/vip-maskable-512.png?v=4",
   "/icons/splash_emblem.png",
   "/icons/hawasssa_mesob.png",
   "/icons/hawassa_mesob_circle_logo.png",
@@ -71,11 +71,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static versioned assets (/assets/, /icons/, manifests): Cache-First with network refresh
+  // Manifest always Network-First so app name and icons update immediately
+  if (url.pathname === "/vip-manifest.json") {
+    event.respondWith(
+      fetch(request)
+        .then((res) => {
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Static versioned assets (/assets/, /icons/): Cache-First with network refresh
   if (
     url.pathname.startsWith("/assets/") ||
     url.pathname.startsWith("/icons/") ||
-    url.pathname === "/vip-manifest.json" ||
     url.pathname === "/favicon.png"
   ) {
     event.respondWith(

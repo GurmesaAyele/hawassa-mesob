@@ -900,7 +900,7 @@ const VIPTicket = () => {
                   {!isInstalled && (
                     <div className="max-w-2xl mx-auto mb-5 rounded-2xl border border-[#CB9D2A]/50 bg-white dark:bg-[#1E293B] px-4 py-3 flex items-center justify-between gap-3 shadow-sm">
                       <div className="flex items-center gap-3 min-w-0">
-                        <img src="/icons/vip-192.png?v=3" alt="Hawassa MESOB VIP" className="w-10 h-10 rounded-xl shrink-0" />
+                        <img src="/icons/vip-192.png?v=4" alt="Hawassa MESOB VIP" className="w-10 h-10 rounded-xl shrink-0" />
                         <div className="min-w-0">
                           <p className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
                             Install VIP App

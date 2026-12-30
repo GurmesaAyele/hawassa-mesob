@@ -6,11 +6,11 @@ export default function VipSplashScreen({ language = "English", onFinish }) {
   const t = VIP_STRINGS[language] || VIP_STRINGS.English;
 
   useEffect(() => {
-    // Splash stays for 5 seconds to welcome customers to Hawassa City MESOB Center VIP Services
-    const fadeTimer = setTimeout(() => setFading(true), 4700);
+    // Single branded Flutter splash stays cleanly for 3 seconds
+    const fadeTimer = setTimeout(() => setFading(true), 2700);
     const doneTimer = setTimeout(() => {
       onFinish?.();
-    }, 5000);
+    }, 3000);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);

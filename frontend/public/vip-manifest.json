@@ -1,7 +1,7 @@
 {
   "id": "/vip",
   "name": "Hawassa MESOB VIP",
-  "short_name": "MESOB VIP",
+  "short_name": "Hawassa MESOB VIP",
   "description": "Fast-track VIP ticket booking and digital pass for Hawassa City MESOB Center.",
   "start_url": "/vip",
   "scope": "/vip",
@@ -12,19 +12,19 @@
   "categories": ["government", "utilities"],
   "icons": [
     {
-      "src": "/icons/vip-192.png?v=3",
+      "src": "/icons/vip-192.png?v=4",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/vip-512.png?v=3",
+      "src": "/icons/vip-512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/vip-maskable-512.png?v=3",
+      "src": "/icons/vip-maskable-512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

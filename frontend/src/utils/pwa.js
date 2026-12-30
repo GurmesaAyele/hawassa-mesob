@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 
 const PWA_CONFIGS = {
   vip: {
-    manifestHref: "/vip-manifest.json",
+    manifestHref: "/vip-manifest.json?v=4",
     swPath: "/vip/sw.js",
     swScope: "/vip",
     themeColor: "#24458F",
-    appleTitle: "MESOB VIP",
-    appleIcon: "/icons/vip-192.png?v=3",
-    faviconIcon: "/icons/vip-192.png?v=3",
+    appleTitle: "Hawassa MESOB VIP",
+    appleIcon: "/icons/vip-192.png?v=4",
+    faviconIcon: "/icons/vip-192.png?v=4",
     title: "Hawassa MESOB VIP",
   },
   admin: {

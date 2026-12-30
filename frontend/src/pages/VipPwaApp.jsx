@@ -489,9 +489,11 @@ export default function VipPwaApp() {
         }}
       >
         <div className="mx-auto max-w-3xl px-[14px] py-[10px] flex items-center gap-[10px]">
-          <div className="w-12 h-12 shrink-0 rounded-full bg-[#24458F] ring-[1.5px] ring-white/55 shadow-[0_0_6px_rgba(0,0,0,0.25)] overflow-hidden flex items-center justify-center animate-[spin_8s_linear_infinite]">
-            <img src="/icons/splash_emblem.png" alt="Hawassa MESOB" className="w-full h-full rounded-full object-cover scale-[1.04]" />
-          </div>
+          <img
+            src="/icons/splash_emblem.png"
+            alt="Hawassa MESOB"
+            className="w-12 h-12 shrink-0 rounded-full object-cover animate-[spin_8s_linear_infinite]"
+          />
 
           <div className="min-w-0 flex-1">
             <p className="text-[15px] font-extrabold tracking-[0.2px] text-white truncate">
@@ -672,7 +674,7 @@ export default function VipPwaApp() {
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <img src="/icons/vip-192.png?v=3" alt="VIP Icon" className="w-9 h-9 rounded-xl shrink-0" />
+                  <img src="/icons/vip-192.png?v=4" alt="VIP Icon" className="w-9 h-9 rounded-xl shrink-0" />
                   <div className="min-w-0">
                     <p className="text-xs font-extrabold truncate">Install VIP App</p>
                     <p className={`text-[10.5px] truncate ${isDark ? "text-white/60" : "text-[#64748B]"}`}>

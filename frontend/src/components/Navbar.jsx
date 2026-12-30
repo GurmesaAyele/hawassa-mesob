@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import logo from '../assets/images/messob_logo.png';
 
 const Navbar = () => {
   const [language, setLanguage] = useState('English');
@@ -194,14 +193,12 @@ const Navbar = () => {
         <div className="flex items-center justify-between h-full px-4 sm:px-6">
           {/* Logo */}
           <button onClick={() => handleNavigation('/')} className="flex items-center gap-2 z-50">
-            <span className="h-10 w-10 sm:h-12 sm:w-12 rounded-full overflow-hidden bg-[#24458F] ring-[1.5px] ring-white/45 flex items-center justify-center shrink-0">
-              <img 
-                src="/icons/splash_emblem.png" 
-                alt="Hawassa Mesob Logo" 
-                className="h-full w-full rounded-full object-cover scale-[1.04]"
-                style={{ animation: 'spin-slow 8s linear infinite' }}
-              />
-            </span>
+            <img 
+              src="/icons/splash_emblem.png" 
+              alt="Hawassa Mesob Logo" 
+              className="h-10 w-10 sm:h-12 sm:w-12 rounded-full object-cover shrink-0"
+              style={{ animation: 'spin-slow 8s linear infinite' }}
+            />
           </button>
 
           {/* Desktop Navigation Links - Hidden on mobile */}

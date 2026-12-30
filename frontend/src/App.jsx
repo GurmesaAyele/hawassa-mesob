@@ -9,8 +9,8 @@ import AboutUs from './pages/AboutUs';
 import WhatsNew from './pages/WhatsNew';
 import VIPPaymentCallback from './pages/VIPPaymentCallback';
 import VIPPublicDashboard from './pages/VIPPublicDashboard';
+import VipPwaApp from './pages/VipPwaApp';
 
-const VipPwaApp = lazy(() => import('./pages/VipPwaApp'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 
 function RouteLoadingFallback() {

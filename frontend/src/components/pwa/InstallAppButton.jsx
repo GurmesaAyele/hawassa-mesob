@@ -20,7 +20,7 @@ export default function InstallAppButton({
 
   const [stepModal, setStepModal] = useState(null); // null | "confirm" | "instructions" | "installed"
 
-  const iconSrc = variant === "admin" ? "/icons/admin-192.png" : "/icons/vip-192.png?v=3";
+  const iconSrc = variant === "admin" ? "/icons/admin-192.png" : "/icons/vip-192.png?v=4";
 
   // Show installed success notification popup if appinstalled event fired
   const showSuccessPopup = stepModal === "installed" || justInstalled;
