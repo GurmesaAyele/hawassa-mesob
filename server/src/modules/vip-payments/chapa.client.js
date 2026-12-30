@@ -149,6 +149,19 @@ export async function initializeHostedCheckout({
       } else {
         errMsg = `Provider returned HTTP ${res.status}`;
       }
+      if (res.status === 401 || res.status === 403 || /rotate your api key/i.test(errMsg)) {
+        console.error(
+          "[Chapa] Action required: Chapa rejected CHAPA_SECRET_KEY (HTTP " +
+            res.status +
+            "). Rotate your API key in dashboard.chapa.co and update CHAPA_SECRET_KEY in Render/server environment."
+        );
+        return {
+          success: false,
+          error: sanitizeError(
+            `${errMsg} (Action required on server: update CHAPA_SECRET_KEY in Chapa Dashboard & backend environment settings.)`
+          ),
+        };
+      }
       return {
         success: false,
         error: sanitizeError(errMsg),
@@ -169,7 +182,7 @@ export async function initializeHostedCheckout({
       checkoutUrl,
       providerReference: null,
       metadata: {
-        mode: "test",
+        mode: config.secretKey.startsWith("CHASECK_TEST-") ? "test" : "live",
         initiatedAt: new Date().toISOString(),
       },
     };

@@ -385,11 +385,37 @@ export default function VipPwaApp() {
         }),
       });
       const createJson = await createRes.json();
-      if (!createRes.ok) throw new Error(createJson?.error || "Failed to create VIP application.");
+      let appRef = null;
+      let existingStatus = null;
 
-      const appRef = createJson?.data?.reference || createJson?.data?.ticketCode;
+      if (createRes.status === 409 && createJson?.data?.reference) {
+        appRef = createJson.data.reference;
+        existingStatus = createJson.data.status;
+      } else if (!createRes.ok) {
+        throw new Error(createJson?.error || "Failed to create VIP application.");
+      } else {
+        appRef = createJson?.data?.reference || createJson?.data?.ticketCode;
+        existingStatus = createJson?.data?.status;
+        upsertSavedPass(createJson.data);
+      }
+
       localStorage.setItem("vip_application_reference", appRef);
-      upsertSavedPass(createJson.data);
+
+      if (["CONFIRMED", "QUEUED", "SERVING", "USED"].includes(existingStatus)) {
+        const statusRes = await fetch(
+          `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_PAYMENTS}/status/${encodeURIComponent(appRef)}`,
+          { cache: "no-store" }
+        );
+        const statusJson = await statusRes.json();
+        if (statusRes.ok && statusJson?.data) {
+          setActivePass(statusJson.data);
+          upsertSavedPass(statusJson.data);
+          setSelectedServices([]);
+          clearAllVipSelectionState();
+          setStep(4);
+          return;
+        }
+      }
 
       const resvRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/reserve-capacity`, {
         method: "POST",

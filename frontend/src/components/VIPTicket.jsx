@@ -379,6 +379,22 @@ const VIPTicket = () => {
         console.log('Existing active VIP application found:', reference);
         setApplicationReference(reference);
         localStorage.setItem('vip_application_reference', reference);
+
+        if (['CONFIRMED', 'QUEUED', 'SERVING', 'USED'].includes(result.data.status)) {
+          await checkPaymentStatus(reference);
+          return;
+        }
+
+        const resvRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/reserve-capacity`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference, phone: formData.citizenPhone.trim() }),
+        });
+        const resvJson = await resvRes.json().catch(() => ({}));
+        if (!resvRes.ok && !resvJson.alreadyConfirmed && !resvJson.alreadyReserved) {
+          throw new Error(resvJson?.error || 'Unable to reserve VIP daily quota.');
+        }
+
         persistSelectionForCheckout(selectedServices);
         await initializePayment(reference);
         return;
@@ -396,6 +412,17 @@ const VIPTicket = () => {
         setApplicationReference(reference);
         setApplicationData(result.data);
         localStorage.setItem('vip_application_reference', reference);
+
+        const resvRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/reserve-capacity`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reference, phone: formData.citizenPhone.trim() }),
+        });
+        const resvJson = await resvRes.json().catch(() => ({}));
+        if (!resvRes.ok && !resvJson.alreadyConfirmed && !resvJson.alreadyReserved) {
+          throw new Error(resvJson?.error || 'Unable to reserve VIP daily quota.');
+        }
+
         persistSelectionForCheckout(selectedServices);
 
         // Initialize payment
