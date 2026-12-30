@@ -30,19 +30,37 @@ export function resolveLifecycleBadge(ticket, t = VIP_STRINGS.English) {
   if (key === "AVAILABLE") {
     return {
       ...LIFECYCLE_STYLES.AVAILABLE,
-      label: ticket?.isConfirmed === false ? "AVAILABLE" : (t.confirmed || "CONFIRMED"),
+      statusKey: "AVAILABLE",
+      label: ticket?.isConfirmed === false ? (t.statusAvailable || "AVAILABLE") : (t.confirmed || "CONFIRMED"),
     };
   }
-  if (LIFECYCLE_STYLES[key]) return LIFECYCLE_STYLES[key];
+  if (key === "EXPIRED") {
+    return { ...LIFECYCLE_STYLES.EXPIRED, statusKey: "EXPIRED", label: t.statusExpired || "EXPIRED" };
+  }
+  if (key === "CANCELLED") {
+    return { ...LIFECYCLE_STYLES.CANCELLED, statusKey: "CANCELLED", label: t.statusCancelled || "CANCELLED" };
+  }
+  if (key === "USED") {
+    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "COMPLETED" };
+  }
+  if (key === "PENDING") {
+    return { ...LIFECYCLE_STYLES.PENDING, statusKey: "PENDING", label: t.statusPending || "PENDING" };
+  }
 
   const raw = (ticket?.ticketStatus || ticket?.status || "").toUpperCase();
-  if (raw === "EXPIRED") return LIFECYCLE_STYLES.EXPIRED;
-  if (raw === "CANCELLED") return LIFECYCLE_STYLES.CANCELLED;
-  if (raw === "USED") return LIFECYCLE_STYLES.USED;
-  if (["CONFIRMED", "QUEUED", "SERVING"].includes(raw)) {
-    return { ...LIFECYCLE_STYLES.AVAILABLE, label: t.confirmed || "CONFIRMED" };
+  if (raw === "EXPIRED") {
+    return { ...LIFECYCLE_STYLES.EXPIRED, statusKey: "EXPIRED", label: t.statusExpired || "EXPIRED" };
   }
-  return LIFECYCLE_STYLES.PENDING;
+  if (raw === "CANCELLED") {
+    return { ...LIFECYCLE_STYLES.CANCELLED, statusKey: "CANCELLED", label: t.statusCancelled || "CANCELLED" };
+  }
+  if (raw === "USED") {
+    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "COMPLETED" };
+  }
+  if (["CONFIRMED", "QUEUED", "SERVING"].includes(raw)) {
+    return { ...LIFECYCLE_STYLES.AVAILABLE, statusKey: "AVAILABLE", label: t.confirmed || "CONFIRMED" };
+  }
+  return { ...LIFECYCLE_STYLES.PENDING, statusKey: "PENDING", label: t.statusPending || "PENDING" };
 }
 
 export default function VipPassCard({
@@ -215,7 +233,7 @@ export default function VipPassCard({
             <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#F1F5F9] pt-2.5 text-[11px]">
               <div>
                 <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
-                  VALIDITY START
+                  {t.validityStartLabel || "VALIDITY START"}
                 </p>
                 <p className="font-bold text-[#1E293B] mt-0.5">
                   {ticket.validityStartDate || "—"} {ticket.validityStartEthiopianTime ? `(${ticket.validityStartEthiopianTime} LT)` : ""}
@@ -223,9 +241,9 @@ export default function VipPassCard({
               </div>
               <div>
                 <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
-                  EXPIRES ON
+                  {t.expiresOnLabel || "EXPIRES ON"}
                 </p>
-                <p className={`font-bold mt-0.5 ${badge.label === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
+                <p className={`font-bold mt-0.5 ${badge.statusKey === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
                   {ticket.expirationDate || "—"} {ticket.expirationEthiopianTime ? `(${ticket.expirationEthiopianTime} LT)` : ""}
                 </p>
               </div>
@@ -335,7 +353,7 @@ export default function VipPassCard({
             <span className="absolute bottom-1 right-1 w-[18px] h-[18px] border-b-[3px] border-r-[3px] border-[#CB9D2A] rounded-br-[2px]" />
 
             <div className="p-2.5 bg-white rounded-[14px] border border-[#F1F5F9]">
-              {ticket.qrCodeUrl && badge.label !== "EXPIRED" && badge.label !== "CANCELLED" ? (
+              {ticket.qrCodeUrl && badge.statusKey !== "EXPIRED" && badge.statusKey !== "CANCELLED" ? (
                 <img
                   src={ticket.qrCodeUrl}
                   alt={`QR pass ${reference}`}

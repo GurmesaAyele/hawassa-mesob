@@ -322,7 +322,7 @@ const Chatbot = () => {
   return (
     <>
       {/* Modern Floating Toggle Button */}
-      <div ref={toggleBtnRef} className="fixed bottom-6 right-6 z-50 flex items-center gap-2 group">
+      <div ref={toggleBtnRef} className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-50 flex items-center gap-2 group">
         {!isOpen && (
           <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold text-white bg-slate-900/90 dark:bg-slate-800/90 backdrop-blur-md shadow-lg border border-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping"></span>
@@ -332,7 +332,7 @@ const Chatbot = () => {
 
         <button
           onClick={() => setIsOpen(!isOpen)}
-          className="relative p-4 rounded-full shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 text-white flex items-center justify-center border-2 border-[#CB9D2A]/60 bg-gradient-to-tr from-[#294491] via-[#1E293B] to-[#294491]"
+          className="relative p-3.5 sm:p-4 rounded-full shadow-2xl hover:scale-105 active:scale-95 transition-all duration-300 text-white flex items-center justify-center border-2 border-[#CB9D2A]/60 bg-gradient-to-tr from-[#294491] via-[#1E293B] to-[#294491]"
           style={{
             boxShadow: '0 10px 25px -5px rgba(41, 68, 145, 0.5), 0 8px 10px -6px rgba(203, 157, 42, 0.4)'
           }}

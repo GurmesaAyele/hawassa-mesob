@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { API_CONFIG, getLocaleCode, resolveLocalizedValue } from '../config/api';
 import { usePwaInstallPrompt, useScopedPwa } from '../utils/pwa';
 import InstallAppButton from './pwa/InstallAppButton';
@@ -13,9 +13,9 @@ import Navbar from './Navbar';
 import InstitutionCard from './InstitutionCard';
 import InstitutionModal from './InstitutionModal';
 import VipPwaApp from '../pages/VipPwaApp';
-import VIPPublicDashboard from '../pages/VIPPublicDashboard';
 import VipPassCard from './vip/VipPassCard';
 import { MyPassesTab } from './vip/VipSubScreens';
+import { VIP_STRINGS } from './vip/vipStrings';
 
 const VIPTicket = () => {
   // Restore flow state from sessionStorage only within active tab session
@@ -863,16 +863,16 @@ const VIPTicket = () => {
   // Floating VIP launcher button when modal is closed
   if (!isOpen) {
     return (
-      <div className="fixed bottom-6 left-6 z-50 flex flex-col items-center gap-2">
-        <span className="text-xs font-semibold px-2.5 py-1 rounded-full text-white shadow-lg animate-pulse" style={{ backgroundColor: '#CB9D2A' }}>
+      <div className="fixed bottom-4 left-4 sm:bottom-6 sm:left-6 z-50 flex flex-col items-center gap-1.5 sm:gap-2">
+        <span className="text-[11px] sm:text-xs font-semibold px-2.5 py-0.5 sm:py-1 rounded-full text-white shadow-lg animate-pulse" style={{ backgroundColor: '#CB9D2A' }}>
           {t.vipTicketBadge || 'VIP Ticket'}
         </span>
         <button
           onClick={() => setIsOpen(true)}
-          className="p-4 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all duration-200 group bg-gradient-to-tr from-[#B8860B] to-[#E6CA65] border-2 border-white/20"
+          className="p-3.5 sm:p-4 rounded-full shadow-2xl hover:scale-110 active:scale-95 transition-all duration-200 group bg-gradient-to-tr from-[#B8860B] to-[#E6CA65] border-2 border-white/20"
           aria-label="Open VIP Ticket Service"
         >
-          <svg className="w-7 h-7 text-slate-900 group-hover:rotate-12 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-6 h-6 sm:w-7 sm:h-7 text-slate-900 group-hover:rotate-12 transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
           </svg>
         </button>
@@ -889,7 +889,9 @@ const VIPTicket = () => {
     );
   }
 
-  // Full-Screen Desktop VIP Flow (Book Ticket + My Passes + Landing Page Live Queue)
+  const vipT = VIP_STRINGS[language] || VIP_STRINGS.English;
+
+  // Full-Screen Desktop VIP Flow (Book Ticket & My Passes in header; Live Queue stays in top Navbar)
   return (
     <div className="fixed inset-0 z-50 bg-gray-50 dark:bg-[#0F1419] overflow-y-auto flex flex-col">
       <Navbar />
@@ -902,13 +904,13 @@ const VIPTicket = () => {
             <div>
               <div className="flex flex-wrap items-center gap-2.5 mb-2">
                 <span className="px-3 py-1 rounded-full text-xs font-black tracking-wider uppercase bg-[#CB9D2A] text-slate-900 shadow-sm">
-                  VIP FAST TRACK
+                  {vipT.vipFastTrack || 'VIP FAST TRACK'}
                 </span>
                 <span className="text-xs text-white/80 font-medium">
-                  Hawassa MESOB Center
+                  {vipT.centerName || 'Hawassa MESOB Center'}
                 </span>
                 {!isInstalled && (
-                  <InstallAppButton variant="vip" compact label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
+                  <InstallAppButton variant="vip" compact label={vipT.installVipAppLabel || 'Install VIP App'} appName="Hawassa MESOB VIP Ticket" />
                 )}
               </div>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight">
@@ -916,21 +918,19 @@ const VIPTicket = () => {
                 {desktopTab === 'book' && step === 2 && (t.applicationForm || 'VIP Application Form')}
                 {desktopTab === 'book' && step === 3 && (t.processingPayment || 'Processing Payment...')}
                 {desktopTab === 'book' && step === 4 && (t.paymentSuccess || 'Payment Successful!')}
-                {desktopTab === 'passes' && 'My VIP Passes & Application Tracking'}
-                {desktopTab === 'queue' && 'Hawassa Mesob Live VIP Queue'}
+                {desktopTab === 'passes' && vipT.myPassesHeaderTitle}
               </h1>
               <p className="text-sm sm:text-base text-white/85 mt-1 max-w-2xl">
                 {desktopTab === 'book' && step === 1 && (t.selectServices || 'Choose services from any institution below to add to your VIP priority ticket')}
                 {desktopTab === 'book' && step === 2 && (t.formSubtitle || 'Enter your details and review selected services to proceed to priority payment.')}
-                {desktopTab === 'book' && step === 3 && 'Verifying payment with Hawassa MESOB and issuing your priority pass...'}
+                {desktopTab === 'book' && step === 3 && (vipT.confirmingPaymentDesc || 'Verifying payment with Hawassa MESOB and issuing your priority pass...')}
                 {desktopTab === 'book' && step === 4 && (t.ticketIssued || 'Your VIP ticket has been issued successfully')}
-                {desktopTab === 'passes' && 'Track your VIP application or open your saved digital VIP passes.'}
-                {desktopTab === 'queue' && 'Live counter status and active queue overview from Hawassa MESOB Center.'}
+                {desktopTab === 'passes' && vipT.myPassesHeaderSubtitle}
               </p>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* Desktop VIP Header Navbar: Book Ticket | My Passes | Live Queue */}
+              {/* Desktop VIP Header Switcher: Book Ticket | My Passes (Live Queue is in the top Navbar) */}
               <div className="inline-flex items-center rounded-xl bg-black/25 border border-white/20 p-1 gap-1">
                 <button
                   type="button"
@@ -941,7 +941,7 @@ const VIPTicket = () => {
                       : 'text-white/90 hover:bg-white/10'
                   }`}
                 >
-                  Book Ticket
+                  {vipT.tabBookTicket || vipT.tabBookVip}
                 </button>
                 <button
                   type="button"
@@ -952,7 +952,7 @@ const VIPTicket = () => {
                       : 'text-white/90 hover:bg-white/10'
                   }`}
                 >
-                  <span>My Passes</span>
+                  <span>{vipT.tabMyPasses}</span>
                   {savedPasses.length > 0 && (
                     <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
                       desktopTab === 'passes' ? 'bg-slate-900 text-[#CB9D2A]' : 'bg-[#CB9D2A] text-slate-900'
@@ -960,18 +960,6 @@ const VIPTicket = () => {
                       {savedPasses.length}
                     </span>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDesktopTab('queue')}
-                  className={`px-3.5 py-2 rounded-lg text-xs font-extrabold transition-colors inline-flex items-center gap-1.5 ${
-                    desktopTab === 'queue'
-                      ? 'bg-[#CB9D2A] text-slate-900 shadow'
-                      : 'text-white/90 hover:bg-white/10'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span>Live Queue</span>
                 </button>
               </div>
 
@@ -1071,13 +1059,6 @@ const VIPTicket = () => {
               quickMatches={quickMatches}
               onQuickTrack={handleQuickTrack}
             />
-          </div>
-        )}
-
-        {/* ================= DESKTOP TAB: LIVE QUEUE (LANDING NAVBAR VIEW) ================= */}
-        {desktopTab === 'queue' && (
-          <div className="max-w-7xl mx-auto py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
-            <VIPPublicDashboard embedded externalLanguage={language} />
           </div>
         )}
 

@@ -41,6 +41,19 @@ function getLogoSrc(rawLogo) {
   return `${API_CONFIG.BASE_URL}${s}`;
 }
 
+function collectSearchText(val, language) {
+  if (!val) return "";
+  if (typeof val === "string" || typeof val === "number") return String(val).toLowerCase();
+  if (typeof val === "object") {
+    const localized = resolveLocalizedValue(val, language) || "";
+    const all = Object.values(val)
+      .filter((v) => typeof v === "string" || typeof v === "number")
+      .join(" ");
+    return `${localized} ${all}`.toLowerCase();
+  }
+  return "";
+}
+
 export default function VipPwaApp({ embedded = false, onClose = null, initialService = null } = {}) {
   useScopedPwa("vip");
 
@@ -188,14 +201,29 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       const list = Array.isArray(json) ? json : (json.data || json.institutions || []);
+
+      // Also fetch flat services list as reliable fallback for search on mobile
+      let flatServices = [];
+      try {
+        const srvRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.SERVICES}?locale=${locale}`);
+        if (srvRes.ok) {
+          const srvJson = await srvRes.json();
+          flatServices = Array.isArray(srvJson) ? srvJson : (srvJson.data || srvJson.services || []);
+        }
+      } catch {}
+
       const hydrated = await Promise.all(
         list.map(async (inst) => {
           if (Array.isArray(inst.services) && inst.services.length > 0) return inst;
+          const matchedFlat = flatServices.filter(
+            (s) => s.providerId === inst.id || s.institutionId === inst.id || s.provider?.id === inst.id
+          );
+          if (matchedFlat.length > 0) return { ...inst, services: matchedFlat };
           try {
             const dRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.INSTITUTIONS}/${inst.id}?locale=${locale}`);
             if (dRes.ok) {
               const dJson = await dRes.json();
-              return { ...inst, services: dJson.services || [] };
+              return { ...inst, services: dJson.services || dJson.data?.services || [] };
             }
           } catch {}
           return { ...inst, services: inst.services || [] };
@@ -319,8 +347,8 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
   const filteredInstitutions = useMemo(() => {
     if (!trimmedSearch) return institutions;
     return institutions.filter((inst) => {
-      const n = (resolveLocalizedValue(inst.name, language) || "").toLowerCase();
-      const d = (resolveLocalizedValue(inst.description, language) || "").toLowerCase();
+      const n = collectSearchText(inst.name, language);
+      const d = collectSearchText(inst.description, language);
       const c = (inst.code || "").toLowerCase();
       return n.includes(trimmedSearch) || d.includes(trimmedSearch) || c.includes(trimmedSearch);
     });
@@ -330,11 +358,12 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
     if (!trimmedSearch) return [];
     const results = [];
     for (const inst of institutions) {
+      const instSearch = collectSearchText(inst.name, language);
       for (const srv of inst.services || []) {
         if (srv.isActive === false) continue;
-        const title = (resolveLocalizedValue(srv.title, language) || "").toLowerCase();
-        const desc = (resolveLocalizedValue(srv.description, language) || "").toLowerCase();
-        if (title.includes(trimmedSearch) || desc.includes(trimmedSearch)) {
+        const title = `${collectSearchText(srv.title, language)} ${collectSearchText(srv.name, language)}`;
+        const desc = collectSearchText(srv.description, language);
+        if (title.includes(trimmedSearch) || desc.includes(trimmedSearch) || instSearch.includes(trimmedSearch)) {
           results.push({ ...srv, institutionName: inst.name, institutionId: inst.id });
         }
       }
@@ -520,15 +549,15 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
           background: "linear-gradient(90deg, #24458F 0%, #1E3A7A 45%, #8B7355 72%, #D9A520 100%)",
         }}
       >
-        <div className="mx-auto max-w-3xl px-[14px] py-[10px] flex items-center gap-[10px]">
+        <div className="mx-auto max-w-3xl px-3 sm:px-[14px] py-[10px] flex items-center gap-2 sm:gap-[10px]">
           <img
             src="/icons/splash_emblem.png"
             alt="Hawassa MESOB"
-            className="w-12 h-12 shrink-0 rounded-full object-cover animate-[spin_8s_linear_infinite]"
+            className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-full object-cover animate-[spin_8s_linear_infinite]"
           />
 
           <div className="min-w-0 flex-1">
-            <p className="text-[15px] font-extrabold tracking-[0.2px] text-white truncate">
+            <p className="text-[14px] sm:text-[15px] font-extrabold tracking-[0.2px] text-white truncate">
               {t.centerName}
             </p>
             <div className="mt-0.5 flex items-center">
@@ -537,11 +566,6 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
               </span>
             </div>
           </div>
-
-          {/* Install button ONLY when not yet installed in standalone mode */}
-          {!isInstalled && (
-            <InstallAppButton variant="vip" compact label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
-          )}
 
           {/* Circular Sun / Moon button matching mesob_header.dart */}
           <button
@@ -713,20 +737,22 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
             {/* Install App Banner shown in browser ONLY when not installed as standalone PWA */}
             {!isInstalled && step === 1 && (
               <div
-                className={`mx-4 mt-3 rounded-[16px] border border-[#CB9D2A]/50 px-3.5 py-2.5 flex items-center justify-between gap-3 ${
+                className={`mx-4 mt-3 rounded-[16px] border border-[#CB9D2A]/50 px-3.5 py-2.5 flex items-center justify-between gap-2.5 ${
                   isDark ? "bg-[#1E293B]" : "bg-white shadow-xs"
                 }`}
               >
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <img src="/icons/vip-192.png?v=4" alt="VIP Icon" className="w-9 h-9 rounded-xl shrink-0" />
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold truncate">Install VIP App</p>
+                    <p className="text-xs font-extrabold truncate">{t.installVipAppLabel || "Install VIP App"}</p>
                     <p className={`text-[10.5px] truncate ${isDark ? "text-white/60" : "text-[#64748B]"}`}>
-                      Same full-screen VIP app on your phone
+                      {t.appTitle}
                     </p>
                   </div>
                 </div>
-                <InstallAppButton variant="vip" label="Install VIP App" appName="Hawassa MESOB VIP Ticket" />
+                <div className="shrink-0">
+                  <InstallAppButton variant="vip" compact label={t.installVipAppLabel || "Install VIP App"} appName="Hawassa MESOB VIP Ticket" />
+                </div>
               </div>
             )}
 
@@ -739,7 +765,8 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
                     <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                   </svg>
                   <input
-                    type="search"
+                    type="text"
+                    enterKeyHint="search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder={t.searchPlaceholder}
@@ -778,7 +805,9 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
                           }`}
                         >
                           <div className="min-w-0">
-                            <p className="font-bold text-sm truncate">{resolveLocalizedValue(srv.title, language)}</p>
+                            <p className="font-bold text-sm truncate">
+                              {resolveLocalizedValue(srv.title, language) || resolveLocalizedValue(srv.name, language)}
+                            </p>
                             <p className="text-xs text-[#CB9D2A] font-semibold mt-0.5 truncate">
                               {resolveLocalizedValue(srv.institutionName, language)}
                             </p>
