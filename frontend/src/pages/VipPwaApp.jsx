@@ -41,14 +41,14 @@ function getLogoSrc(rawLogo) {
   return `${API_CONFIG.BASE_URL}${s}`;
 }
 
-export default function VipPwaApp() {
+export default function VipPwaApp({ embedded = false, onClose = null, initialService = null } = {}) {
   useScopedPwa("vip");
 
   const [searchParams, setSearchParams] = useSearchParams();
   const isReturningFromPayment = searchParams.get("payment_callback") === "1";
 
-  const [showSplash, setShowSplash] = useState(() => !isReturningFromPayment);
-  const [language, setLanguage] = useState(() => localStorage.getItem("vip_mobile_language") || localStorage.getItem("language") || "English");
+  const [showSplash, setShowSplash] = useState(() => !embedded && !isReturningFromPayment);
+  const [language, setLanguage] = useState(() => localStorage.getItem("language") || localStorage.getItem("vip_mobile_language") || "English");
   const [isDark, setIsDark] = useState(() => {
     const saved = localStorage.getItem("vip_mobile_dark_mode");
     return saved === null ? true : saved === "true";
@@ -233,6 +233,11 @@ export default function VipPwaApp() {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [fetchLiveState, updateSyncedClockLabel]);
+
+  useEffect(() => {
+    if (!initialService || !availability?.acceptingCustomers) return;
+    setSelectedServices((prev) => (prev.some((s) => s.id === initialService.id) ? prev : [...prev, initialService]));
+  }, [initialService, availability]);
 
   useEffect(() => {
     if (availability && !availability.acceptingCustomers && activeTab === 0 && step === 1 && !showSplash && !autoShownClosedRef.current) {
@@ -467,6 +472,7 @@ export default function VipPwaApp() {
     setStep(1);
     setActiveTab(0);
     fetchLiveState();
+    if (onClose) onClose();
   };
 
   const handleQuickTrack = async (e) => {
@@ -603,6 +609,18 @@ export default function VipPwaApp() {
               </div>
             )}
           </div>
+
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close VIP Ticket Service"
+              title="Close"
+              className="w-[34px] h-[34px] shrink-0 rounded-full bg-black/20 hover:bg-black/35 text-white flex items-center justify-center font-bold transition-colors"
+            >
+              ✕
+            </button>
+          )}
         </div>
       </header>
 

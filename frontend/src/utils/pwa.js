@@ -8,7 +8,7 @@ const PWA_CONFIGS = {
     themeColor: "#24458F",
     appleTitle: "Hawassa MESOB VIP",
     appleIcon: "/icons/vip-192.png?v=4",
-    faviconIcon: "/icons/vip-192.png?v=4",
+    faviconIcon: "/icons/splash_emblem.png",
     title: "Hawassa MESOB VIP",
   },
   admin: {
@@ -18,7 +18,7 @@ const PWA_CONFIGS = {
     themeColor: "#172C60",
     appleTitle: "MESOB Admin",
     appleIcon: "/icons/admin-192.png",
-    faviconIcon: "/icons/admin-192.png",
+    faviconIcon: "/favicon.png",
     title: "Hawassa MESOB Admin Console",
   },
 };
