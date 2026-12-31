@@ -1,9 +1,5 @@
 import { useState, useEffect } from 'react';
 import Navbar from '../components/Navbar';
-import NewsSection from '../components/NewsSection';
-import VideosSection from '../components/VideosSection';
-import AnnouncementsSection from '../components/AnnouncementsSection';
-import GallerySection from '../components/GallerySection';
 import Chatbot from '../components/Chatbot';
 import VIPTicket from '../components/VIPTicket';
 import Footer from '../components/Footer';
@@ -138,18 +134,6 @@ const AboutUs = () => {
           </div>
         </div>
       </section>
-
-      {/* News Section */}
-      <NewsSection language={language} />
-
-      {/* Videos Section */}
-      <VideosSection language={language} />
-
-      {/* Announcements Section */}
-      <AnnouncementsSection language={language} />
-
-      {/* Center Photo Gallery Section */}
-      <GallerySection language={language} />
 
       {/* Footer */}
       <Footer />

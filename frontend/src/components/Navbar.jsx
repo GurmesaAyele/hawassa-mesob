@@ -26,6 +26,7 @@ const Navbar = () => {
       news: 'News',
       videos: 'Videos',
       announcements: 'Announcements',
+      gallery: 'Gallery',
       vipLive: 'Live Queue'
     },
     Amharic: {
@@ -39,6 +40,7 @@ const Navbar = () => {
       news: 'ዜና',
       videos: 'ቪዲዮዎች',
       announcements: 'ማስታወቂያዎች',
+      gallery: 'ማዕከለ-ስዕላት',
       vipLive: 'የቀጥታ ሰልፍ'
     },
     Sidama: {
@@ -52,6 +54,7 @@ const Navbar = () => {
       news: 'Odoosu',
       videos: 'Videyo',
       announcements: 'Beekisuute',
+      gallery: 'Gaaleri',
       vipLive: 'Imaalu Kiiro'
     }
   };
@@ -284,7 +287,7 @@ const Navbar = () => {
                   </button>
                   <button
                     onClick={() => {
-                      handleNavigation('/about-us#news');
+                      handleNavigation('/news');
                       setShowAboutDropdown(false);
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
@@ -293,7 +296,7 @@ const Navbar = () => {
                   </button>
                   <button
                     onClick={() => {
-                      handleNavigation('/about-us#videos');
+                      handleNavigation('/videos');
                       setShowAboutDropdown(false);
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
@@ -302,12 +305,21 @@ const Navbar = () => {
                   </button>
                   <button
                     onClick={() => {
-                      handleNavigation('/about-us#announcements');
+                      handleNavigation('/announcements');
                       setShowAboutDropdown(false);
                     }}
                     className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
                   >
                     {t.announcements}
+                  </button>
+                  <button
+                    onClick={() => {
+                      handleNavigation('/gallery');
+                      setShowAboutDropdown(false);
+                    }}
+                    className="w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+                  >
+                    {t.gallery}
                   </button>
                 </div>
               )}
@@ -532,22 +544,28 @@ const Navbar = () => {
                 {t.aboutUs}
               </button>
               <button
-                onClick={() => handleNavigation('/about-us#news')}
+                onClick={() => handleNavigation('/news')}
                 className="w-full text-left px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
               >
                 {t.news}
               </button>
               <button
-                onClick={() => handleNavigation('/about-us#videos')}
+                onClick={() => handleNavigation('/videos')}
                 className="w-full text-left px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
               >
                 {t.videos}
               </button>
               <button
-                onClick={() => handleNavigation('/about-us#announcements')}
+                onClick={() => handleNavigation('/announcements')}
                 className="w-full text-left px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
               >
                 {t.announcements}
+              </button>
+              <button
+                onClick={() => handleNavigation('/gallery')}
+                className="w-full text-left px-4 py-3 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg transition-colors"
+              >
+                {t.gallery}
               </button>
             </div>
           </div>

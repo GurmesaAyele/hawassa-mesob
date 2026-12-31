@@ -60,6 +60,7 @@ const VIPTicket = () => {
     }
   });
   const [modalTicket, setModalTicket] = useState(null);
+  const [trackedPhone, setTrackedPhone] = useState(() => localStorage.getItem('vip_tracked_phone') || '');
   const [quickQuery, setQuickQuery] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState('');
@@ -454,6 +455,10 @@ const VIPTicket = () => {
         console.log('Existing active VIP application found:', reference);
         setApplicationReference(reference);
         localStorage.setItem('vip_application_reference', reference);
+        if (formData.citizenPhone.trim()) {
+          localStorage.setItem('vip_tracked_phone', formData.citizenPhone.trim());
+          setTrackedPhone(formData.citizenPhone.trim());
+        }
 
         if (['CONFIRMED', 'QUEUED', 'SERVING', 'USED'].includes(result.data.status)) {
           await checkPaymentStatus(reference);
@@ -487,6 +492,10 @@ const VIPTicket = () => {
         setApplicationReference(reference);
         setApplicationData(result.data);
         localStorage.setItem('vip_application_reference', reference);
+        if (formData.citizenPhone.trim()) {
+          localStorage.setItem('vip_tracked_phone', formData.citizenPhone.trim());
+          setTrackedPhone(formData.citizenPhone.trim());
+        }
 
         const resvRes = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/reserve-capacity`, {
           method: 'POST',
@@ -579,6 +588,14 @@ const VIPTicket = () => {
         if (result.data.isConfirmed) {
           setStep(4);
           setIsPolling(false);
+          const phoneForTracking = (result.data.citizenPhone || formData.citizenPhone || localStorage.getItem('vip_tracked_phone') || '').trim();
+          if (phoneForTracking) {
+            try {
+              localStorage.setItem('vip_tracked_phone', phoneForTracking);
+            } catch {}
+            setTrackedPhone(phoneForTracking);
+            syncTrackedPhonePasses(phoneForTracking);
+          }
           upsertSavedPass(result.data);
           localStorage.removeItem('vip_application_reference');
           clearAllVipSelectionState();
@@ -613,6 +630,30 @@ const VIPTicket = () => {
     });
   }, []);
 
+  const syncTrackedPhonePasses = useCallback(async (phoneToSync) => {
+    const cleanPhone = String(phoneToSync || '').trim();
+    if (!cleanPhone) return;
+    try {
+      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: cleanPhone }),
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const matches = Array.isArray(json.matches) && json.matches.length > 0 ? json.matches : (json.data ? [json.data] : []);
+      matches.forEach(upsertSavedPass);
+    } catch {
+      // silent automatic phone sync
+    }
+  }, [upsertSavedPass]);
+
+  useEffect(() => {
+    if (isOpen && !isMobileViewport && desktopTab === 'passes' && trackedPhone) {
+      syncTrackedPhonePasses(trackedPhone);
+    }
+  }, [isOpen, isMobileViewport, desktopTab, trackedPhone, syncTrackedPhonePasses]);
+
   const handleQuickTrack = async (e) => {
     e.preventDefault();
     setQuickError('');
@@ -628,6 +669,13 @@ const VIPTicket = () => {
       if (!res.ok) throw new Error(json?.error || 'No matching ticket found.');
       const matches = Array.isArray(json.matches) && json.matches.length > 0 ? json.matches : [json.data];
       matches.forEach(upsertSavedPass);
+      const qClean = quickQuery.trim().replace(/[\s\-()]/g, '');
+      if (!/[A-Za-z]/.test(qClean) && /^(\+?251|0)?[79]\d{8}$/.test(qClean)) {
+        try {
+          localStorage.setItem('vip_tracked_phone', quickQuery.trim());
+        } catch {}
+        setTrackedPhone(quickQuery.trim());
+      }
       setQuickMatches(matches);
       if (matches.length === 1) setModalTicket(matches[0]);
     } catch (err) {
@@ -1085,6 +1133,7 @@ const VIPTicket = () => {
               language={language}
               isDark={isDesktopDark}
               savedPasses={savedPasses}
+              trackedPhone={trackedPhone}
               onOpenPass={(pass) => setModalTicket(pass)}
               quickQuery={quickQuery}
               setQuickQuery={setQuickQuery}

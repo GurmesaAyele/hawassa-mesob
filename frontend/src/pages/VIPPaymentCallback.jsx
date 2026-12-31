@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_CONFIG, resolveLocalizedValue } from '../config/api';
+import { formatEthiopianCalendarDate } from '../utils/ethiopianDate';
 import { VIP_STRINGS } from '../components/vip/vipStrings';
 import { resolveLifecycleBadge } from '../components/vip/VipPassCard';
 import Navbar from '../components/Navbar';
@@ -280,6 +281,11 @@ const VIPPaymentCallback = () => {
               setSupplementaryServices(json.data.services);
             }
             if (json.data.citizenName || json.data.citizenPhone) {
+              if (json.data.citizenPhone) {
+                try {
+                  localStorage.setItem('vip_tracked_phone', json.data.citizenPhone);
+                } catch {}
+              }
               setCitizenInfo((prev) => ({
                 name: json.data.citizenName || prev.name,
                 phone: json.data.citizenPhone || prev.phone
@@ -991,16 +997,18 @@ const VIPPaymentCallback = () => {
                       </div>
                     )}
 
-                    {/* Order Date & Expiry Date */}
+                    {/* Order Date & Expiry Date in Ethiopian Calendar (E.C.) */}
                     <div className="grid grid-cols-2 gap-3 mt-2.5 pt-2 border-t border-gray-100 text-left">
                       <div>
                         <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
                           {(VIP_STRINGS[language] || VIP_STRINGS.English).orderDateLabel || 'ORDER DATE'}
                         </p>
                         <p className="text-[11px] font-bold text-slate-800">
-                          {paymentData.applicationDate ||
-                            paymentData.validityStartDate ||
-                            (paymentData.createdAt ? String(paymentData.createdAt).slice(0, 10) : '—')}
+                          {formatEthiopianCalendarDate(
+                            paymentData.applicationDate || paymentData.validityStartDate || paymentData.createdAt,
+                            language,
+                            paymentData.validityStartEthiopianTime || ''
+                          )}
                         </p>
                       </div>
                       <div>
@@ -1008,9 +1016,11 @@ const VIPPaymentCallback = () => {
                           {(VIP_STRINGS[language] || VIP_STRINGS.English).expiryDateLabel || 'EXPIRY DATE'}
                         </p>
                         <p className="text-[11px] font-bold text-slate-800">
-                          {paymentData.expirationDate ||
-                            (paymentData.expiresAt ? String(paymentData.expiresAt).slice(0, 10) : '—')}
-                          {paymentData.expirationEthiopianTime ? ` (${paymentData.expirationEthiopianTime} LT)` : ''}
+                          {formatEthiopianCalendarDate(
+                            paymentData.expirationDate || paymentData.expiresAt,
+                            language,
+                            paymentData.expirationEthiopianTime || ''
+                          )}
                         </p>
                       </div>
                     </div>

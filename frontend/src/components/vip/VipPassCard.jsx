@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { resolveLocalizedValue } from "../../config/api";
+import { formatEthiopianCalendarDate } from "../../utils/ethiopianDate";
 import { VIP_STRINGS } from "./vipStrings";
 
 const LIFECYCLE_STYLES = {
@@ -232,27 +233,30 @@ export default function VipPassCard({
             </div>
           </div>
 
-          {/* Order Date & Expiry Date (Always shown on Ticket Paper with Live Status) */}
+          {/* Order Date & Expiry Date in Ethiopian Calendar (E.C.) */}
           <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#F1F5F9] pt-2.5 text-[11px]">
             <div>
               <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
                 {t.orderDateLabel || "ORDER DATE"}
               </p>
-              <p className="font-bold text-[#1E293B] mt-0.5">
-                {ticket.applicationDate ||
-                  ticket.validityStartDate ||
-                  (ticket.createdAt ? String(ticket.createdAt).slice(0, 10) : "—")}
-                {ticket.validityStartEthiopianTime ? ` (${ticket.validityStartEthiopianTime} LT)` : ""}
+              <p className="font-bold text-[#1E293B] mt-0.5 leading-snug">
+                {formatEthiopianCalendarDate(
+                  ticket.applicationDate || ticket.validityStartDate || ticket.createdAt,
+                  language,
+                  ticket.validityStartEthiopianTime || ""
+                )}
               </p>
             </div>
             <div>
               <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
                 {t.expiryDateLabel || "EXPIRY DATE"}
               </p>
-              <p className={`font-bold mt-0.5 ${badge.statusKey === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
-                {ticket.expirationDate ||
-                  (ticket.expiresAt ? String(ticket.expiresAt).slice(0, 10) : "—")}
-                {ticket.expirationEthiopianTime ? ` (${ticket.expirationEthiopianTime} LT)` : ""}
+              <p className={`font-bold mt-0.5 leading-snug ${badge.statusKey === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
+                {formatEthiopianCalendarDate(
+                  ticket.expirationDate || ticket.expiresAt,
+                  language,
+                  ticket.expirationEthiopianTime || ""
+                )}
               </p>
             </div>
           </div>

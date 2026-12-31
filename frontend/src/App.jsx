@@ -6,6 +6,7 @@ import Services from './pages/Services';
 import Contact from './pages/Contact';
 import ServiceCatalogue from './pages/ServiceCatalogue';
 import AboutUs from './pages/AboutUs';
+import { NewsPage, VideosPage, AnnouncementsPage, GalleryPage } from './pages/AboutSectionPages';
 import WhatsNew from './pages/WhatsNew';
 import VIPPaymentCallback from './pages/VIPPaymentCallback';
 import VIPPublicDashboard from './pages/VIPPublicDashboard';
@@ -40,6 +41,10 @@ function App() {
           <Route path="/contact" element={<Contact />} />
           <Route path="/service-catalogue" element={<ServiceCatalogue />} />
           <Route path="/about-us" element={<AboutUs />} />
+          <Route path="/news" element={<NewsPage />} />
+          <Route path="/videos" element={<VideosPage />} />
+          <Route path="/announcements" element={<AnnouncementsPage />} />
+          <Route path="/gallery" element={<GalleryPage />} />
           <Route path="/whats-new" element={<WhatsNew />} />
           <Route path="/vip" element={<VipPwaApp />} />
           <Route path="/vip/payment/callback" element={<VIPPaymentCallback />} />

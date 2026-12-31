@@ -74,11 +74,19 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [selectedTicketDetails, setSelectedTicketDetails] = useState(null);
 
-  // Manager Quota & Operating Schedule state
+  // Manager Quota, Income & Operating Schedule state
   const [vipSettings, setVipSettings] = useState(null);
   const [vipMetrics, setVipMetrics] = useState(null);
+  const [vipIncome, setVipIncome] = useState(null);
   const [vipSchedule, setVipSchedule] = useState(null);
   const [vipHistorical, setVipHistorical] = useState(null);
+  const [managerSearchInput, setManagerSearchInput] = useState("");
+  const [managerSubmittedRef, setManagerSubmittedRef] = useState("");
+  const [managerLookupTickets, setManagerLookupTickets] = useState([]);
+  const [managerLookupBusy, setManagerLookupBusy] = useState(false);
+  const [managerLookupError, setManagerLookupError] = useState("");
+  const [showQueuesPanel, setShowQueuesPanel] = useState(false);
+  const [liveQueueSummary, setLiveQueueSummary] = useState(null);
   const [quotaInput, setQuotaInput] = useState(30);
   const [openTimeInput, setOpenTimeInput] = useState("08:00");
   const [closeTimeInput, setCloseTimeInput] = useState("17:00");
@@ -129,6 +137,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
       if (res?.settings) {
         setVipSettings(res.settings);
         setVipMetrics(res.metrics || null);
+        setVipIncome(res.income || null);
         setVipSchedule(res.schedule || null);
         setVipHistorical(res.historical || null);
         if (!settingsDirty) {
@@ -145,19 +154,66 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     }
   }, [settingsDirty]);
 
+  const fetchManagerQueues = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}?locale=en`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const json = await res.json();
+        setLiveQueueSummary(json?.data || null);
+      }
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  const runManagerRefSearch = useCallback(async (refValue) => {
+    const clean = String(refValue || "").trim();
+    setManagerSubmittedRef(clean);
+    if (!clean) {
+      setManagerLookupTickets([]);
+      setManagerLookupError("");
+      return;
+    }
+    setManagerLookupBusy(true);
+    setManagerLookupError("");
+    try {
+      const response = await adminApi.vipTickets.list({
+        search: clean,
+        limit: 20,
+      });
+      const list = response?.data || [];
+      setManagerLookupTickets(list);
+      if (list.length === 0) {
+        setManagerLookupError(`No VIP ticket found matching "${clean}".`);
+      }
+    } catch (err) {
+      setManagerLookupError(err.message || "Failed to search ticket reference.");
+      setManagerLookupTickets([]);
+    } finally {
+      setManagerLookupBusy(false);
+    }
+  }, []);
+
   const fetchTickets = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     setError("");
     try {
+      if (isSuperAdmin) {
+        await fetchVipSettings();
+        if (showQueuesPanel) {
+          await fetchManagerQueues();
+        }
+        return;
+      }
+
       const params = {
         status: filter === "all" ? undefined : filter,
         lifecycleStatus: lifecycleFilter === "all" ? undefined : lifecycleFilter,
         search: searchQuery.trim() || undefined,
         limit: 50,
       };
-      if (isSuperAdmin && institutionFilter !== "all") {
-        params.institutionId = institutionFilter;
-      }
 
       const [response] = await Promise.all([
         adminApi.vipTickets.list(params),
@@ -176,7 +232,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [filter, lifecycleFilter, searchQuery, institutionFilter, isSuperAdmin, fetchVipSettings]);
+  }, [filter, lifecycleFilter, searchQuery, isSuperAdmin, fetchVipSettings, showQueuesPanel, fetchManagerQueues]);
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
@@ -318,6 +374,54 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
               )}
             </div>
           </div>
+
+          {/* Income & VIP Service Summary Cards */}
+          {isSuperAdmin && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-1">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Daily Income</p>
+                <p className="mt-1 text-lg font-black text-emerald-950">
+                  {Number(vipIncome?.dailyIncome ?? 0).toLocaleString()} <span className="text-xs font-bold">ETB</span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-sky-700">Weekly Income</p>
+                <p className="mt-1 text-lg font-black text-sky-950">
+                  {Number(vipIncome?.weeklyIncome ?? 0).toLocaleString()} <span className="text-xs font-bold">ETB</span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">Monthly Income</p>
+                <p className="mt-1 text-lg font-black text-indigo-950">
+                  {Number(vipIncome?.monthlyIncome ?? 0).toLocaleString()} <span className="text-xs font-bold">ETB</span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-purple-200 bg-purple-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-purple-700">Yearly Income</p>
+                <p className="mt-1 text-lg font-black text-purple-950">
+                  {Number(vipIncome?.yearlyIncome ?? 0).toLocaleString()} <span className="text-xs font-bold">ETB</span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#294491]">Served / Completed</p>
+                <p className="mt-1 text-lg font-black text-[#172c60]">
+                  {vipHistorical?.completedTickets ?? 0}
+                  <span className="ml-1 text-[11px] font-semibold text-blue-700">
+                    ({vipHistorical?.servedToday ?? 0} today)
+                  </span>
+                </p>
+              </div>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">Expired Tickets</p>
+                <p className="mt-1 text-lg font-black text-amber-950">
+                  {vipHistorical?.expiredTickets ?? 0}
+                  <span className="ml-1 text-[11px] font-semibold text-amber-700">
+                    ({vipMetrics?.expiredToday ?? 0} today)
+                  </span>
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="h-2 w-full rounded-full bg-stone-100 overflow-hidden">
             <div
@@ -477,6 +581,201 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
         </div>
       )}
 
+      {/* ─── SUPER ADMIN VIEW: Search by Ticket Ref + Click-to-View Active Queues (No Citizen Names List) ─── */}
+      {isSuperAdmin ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {/* Search by Ticket Reference Card */}
+            <div className="lg:col-span-2 rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs space-y-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#294491]">
+                  Ticket Reference Lookup
+                </p>
+                <h2 className="text-base font-bold text-stone-900">
+                  Search by Ticket Reference (e.g. VIP-246808-F57F or 246808)
+                </h2>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  runManagerRefSearch(managerSearchInput);
+                }}
+                className="flex flex-wrap gap-2"
+              >
+                <input
+                  type="text"
+                  value={managerSearchInput}
+                  onChange={(e) => setManagerSearchInput(e.target.value)}
+                  placeholder="Enter Ticket Ref (VIP-246808-F57F or 246808)..."
+                  className="flex-1 min-w-[220px] min-h-[40px] rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-mono text-stone-900 focus:border-[#294491] focus:outline-none focus:ring-2 focus:ring-[#294491]/20"
+                />
+                <button
+                  type="submit"
+                  disabled={managerLookupBusy}
+                  className="min-h-[40px] rounded-xl bg-[#294491] hover:bg-[#1c3270] px-4 text-xs font-bold text-white shadow-xs disabled:opacity-50"
+                >
+                  {managerLookupBusy ? "Searching..." : "Find Ticket"}
+                </button>
+                {managerSubmittedRef && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManagerSearchInput("");
+                      setManagerSubmittedRef("");
+                      setManagerLookupTickets([]);
+                      setManagerLookupError("");
+                    }}
+                    className="min-h-[40px] rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-700 hover:bg-stone-50"
+                  >
+                    Clear
+                  </button>
+                )}
+              </form>
+
+              {managerLookupError && (
+                <p className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  {managerLookupError}
+                </p>
+              )}
+
+              {managerLookupTickets.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {managerLookupTickets.map((ticket) => (
+                    <div
+                      key={ticket.id || ticket.reference}
+                      className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-black text-sm text-[#172c60]">{ticket.reference}</span>
+                          {ticket.lifecycleStatus && (
+                            <span className={`rounded border px-2 py-0.5 text-[10px] font-bold ${
+                              LIFECYCLE_BADGES[ticket.lifecycleStatus] || "bg-stone-100 text-stone-600 border-stone-200"
+                            }`}>
+                              {ticket.lifecycleStatus === "USED" ? "SERVED" : ticket.lifecycleStatus}
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-stone-600">
+                            {ticket.vipFee || 1000} {ticket.currency || "ETB"}
+                          </span>
+                        </div>
+                        <p className="text-xs text-stone-600">
+                          {ticket.service || "VIP Priority Service"}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          Issued: {formatDate(ticket.issuedAt)} • Exp: {ticket.expirationDate || "—"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedTicketDetails(ticket)}
+                          className="rounded-lg bg-[#294491] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#1c3270]"
+                        >
+                          View Ticket
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => viewHistory(ticket)}
+                          className="rounded-lg border border-stone-300 bg-white text-stone-700 px-3 py-1.5 text-xs font-bold hover:bg-stone-50"
+                        >
+                          Audit Log
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Clickable Live Queue Toggle Card */}
+            <div className="rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs flex flex-col justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[#294491]">Live Center Queues</p>
+                <h2 className="text-base font-bold text-stone-900 mt-0.5">Queue Monitor</h2>
+                <p className="text-xs text-stone-500 mt-1">
+                  Click below to inspect active queues and counter counts without displaying customer order lists.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showQueuesPanel;
+                  setShowQueuesPanel(next);
+                  if (next) fetchManagerQueues();
+                }}
+                className={`w-full rounded-xl py-2.5 px-4 text-xs font-extrabold transition-colors shadow-xs ${
+                  showQueuesPanel
+                    ? "bg-stone-800 text-white hover:bg-stone-900"
+                    : "bg-[#CB9D2A] text-slate-950 hover:bg-[#b88b20]"
+                }`}
+              >
+                {showQueuesPanel ? "Hide Active Queues" : "View Active Queues"}
+              </button>
+            </div>
+          </div>
+
+          {/* Click-to-open Active Queues Panel (Counter/Institution Queues Only) */}
+          {showQueuesPanel && (
+            <div className="rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-extrabold text-stone-900">
+                  Live Active Queues Across Service Desks
+                </h3>
+                <button
+                  type="button"
+                  onClick={fetchManagerQueues}
+                  className="rounded-lg border border-stone-300 bg-white px-3 py-1 text-xs font-bold text-stone-700 hover:bg-stone-50"
+                >
+                  ↻ Refresh
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-stone-500">Waiting in Queue</p>
+                  <p className="text-xl font-black text-[#294491]">{liveQueueSummary?.availability?.customersWaiting ?? 0}</p>
+                </div>
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-emerald-700">Now Serving</p>
+                  <p className="text-xl font-black text-emerald-900">{liveQueueSummary?.availability?.customersServing ?? 0}</p>
+                </div>
+                <div className="rounded-xl bg-indigo-50 border border-indigo-200 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-indigo-700">Served Today</p>
+                  <p className="text-xl font-black text-indigo-900">{liveQueueSummary?.availability?.customersCompletedToday ?? 0}</p>
+                </div>
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-center">
+                  <p className="text-[10px] font-bold uppercase text-amber-700">Remaining Quota</p>
+                  <p className="text-xl font-black text-amber-900">{liveQueueSummary?.availability?.placesRemaining ?? 0}</p>
+                </div>
+              </div>
+
+              {(liveQueueSummary?.deskCounters || []).length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
+                  {(liveQueueSummary?.deskCounters || []).map((desk, i) => (
+                    <div
+                      key={desk.id || i}
+                      className="rounded-xl border border-stone-200 bg-stone-50/70 px-3 py-2.5 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-stone-900 truncate">{desk.institutionName}</p>
+                        <p className="text-[11px] text-stone-500 truncate">{desk.roomNumber || "Counter"} • {desk.staffName || "Officer"}</p>
+                      </div>
+                      <span className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-black ${
+                        (desk.pendingCount || 0) > 0 ? "bg-[#CB9D2A] text-slate-900" : "bg-stone-200 text-stone-600"
+                      }`}>
+                        {desk.pendingCount || 0}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* ─── Compact Pro Toolbar (Unified Desk Info, Live Counts & Filters) ─── */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200/90 bg-white p-3.5 shadow-xs">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -863,6 +1162,8 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
           </tbody>
         </table>
       </div>
+      </>
+      )}
 
       {/* ─── Audit History Modal ─── */}
       {selectedTicketHistory && (

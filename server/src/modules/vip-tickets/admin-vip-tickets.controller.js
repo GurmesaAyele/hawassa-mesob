@@ -12,7 +12,7 @@ import {
   saveVipSettings,
 } from "./vip-settings.service.js";
 import { matchTicketReference } from "./vip-reference.utils.js";
-import { getTodayCapacityMetrics } from "./vip-queue.controller.js";
+import { getTodayCapacityMetrics, getTodayDateRange } from "./vip-queue.controller.js";
 
 // Allowed service-processing status transitions
 const STATUS_DB_TO_CLIENT = {
@@ -239,12 +239,60 @@ export async function getAdminVipSettings(req, res) {
     const schedule = evaluateVipSchedule(settings);
     const metrics = await getTodayCapacityMetrics(prisma);
 
-    const [totalHistorical, expiredHistorical, cancelledHistorical, usedHistorical] = await Promise.all([
+    const { startOfDay: todayStart, todayStr } = getTodayDateRange();
+    const eatNow = getEatDateTimeParts(new Date());
+    const eatDow = eatNow.dayOfWeek === 0 ? 7 : eatNow.dayOfWeek; // Mon=1..Sun=7
+    const mondayDate = new Date(todayStart.getTime() - (eatDow - 1) * 24 * 60 * 60 * 1000);
+    const monthStart = new Date(`${todayStr.slice(0, 7)}-01T00:00:00+03:00`);
+    const yearStart = new Date(`${todayStr.slice(0, 4)}-01-01T00:00:00+03:00`);
+
+    const [
+      totalHistorical,
+      expiredHistorical,
+      cancelledHistorical,
+      usedHistorical,
+      servedTodayCount,
+      paidYearTickets,
+    ] = await Promise.all([
       prisma.vip_tickets.count().catch(() => 0),
       prisma.vip_tickets.count({ where: { status: "EXPIRED" } }).catch(() => 0),
       prisma.vip_tickets.count({ where: { status: "CANCELLED" } }).catch(() => 0),
-      prisma.vip_tickets.count({ where: { status: "USED" } }).catch(() => 0),
+      prisma.vip_tickets.count({
+        where: {
+          OR: [{ status: "USED" }, { serviceProcessingStatus: "COMPLETED" }],
+        },
+      }).catch(() => 0),
+      prisma.vip_tickets.count({
+        where: {
+          OR: [{ status: "USED" }, { serviceProcessingStatus: "COMPLETED" }],
+          updatedAt: { gte: todayStart },
+        },
+      }).catch(() => 0),
+      prisma.vip_tickets.findMany({
+        where: {
+          createdAt: { gte: yearStart },
+          OR: [
+            { status: { in: ["CONFIRMED", "QUEUED", "SERVING", "USED"] } },
+            { payments: { some: { status: "SUCCESS" } } },
+          ],
+        },
+        select: { vipFee: true, createdAt: true },
+      }).catch(() => []),
     ]);
+
+    let dailyIncome = 0;
+    let weeklyIncome = 0;
+    let monthlyIncome = 0;
+    let yearlyIncome = 0;
+
+    for (const row of paidYearTickets) {
+      const fee = Number(row.vipFee) > 0 ? Number(row.vipFee) : 1000;
+      const dt = new Date(row.createdAt);
+      yearlyIncome += fee;
+      if (dt >= monthStart) monthlyIncome += fee;
+      if (dt >= mondayDate) weeklyIncome += fee;
+      if (dt >= todayStart) dailyIncome += fee;
+    }
 
     const utilizationPercent =
       metrics.dailyCapacity > 0
@@ -261,11 +309,19 @@ export async function getAdminVipSettings(req, res) {
         remainingQuota: metrics.placesRemaining,
         utilizationPercent,
       },
+      income: {
+        dailyIncome,
+        weeklyIncome,
+        monthlyIncome,
+        yearlyIncome,
+        currency: "ETB",
+      },
       historical: {
         totalTickets: totalHistorical,
         expiredTickets: expiredHistorical,
         cancelledTickets: cancelledHistorical,
         completedTickets: usedHistorical,
+        servedToday: servedTodayCount,
       },
     });
   } catch (error) {

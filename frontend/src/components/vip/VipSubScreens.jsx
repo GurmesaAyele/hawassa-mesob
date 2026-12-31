@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { API_CONFIG, resolveLocalizedValue } from "../../config/api";
+import { formatEthiopianCalendarDate } from "../../utils/ethiopianDate";
 import { resolveLifecycleBadge } from "./VipPassCard";
 import { VIP_STRINGS } from "./vipStrings";
 
@@ -456,6 +457,7 @@ export function MyPassesTab({
   language,
   isDark,
   savedPasses,
+  trackedPhone = "",
   onOpenPass,
   quickQuery,
   setQuickQuery,
@@ -474,7 +476,7 @@ export function MyPassesTab({
 
   return (
     <div className="px-4 pt-4 pb-8 space-y-5">
-      {/* Track Existing Application Card (Single Field: Reference Code OR Phone Number) */}
+      {/* Automatic Phone Tracking + Single-Field Lookup Anytime */}
       <div
         className={`rounded-[22px] p-[18px] border shadow-[0_4px_12px_rgba(0,0,0,0.08)] ${
           isDark ? "bg-[#1E293B] border-[#334155]" : "bg-white border-[#E2E8F0]"
@@ -486,11 +488,17 @@ export function MyPassesTab({
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
             </svg>
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <h2 className="text-[17px] font-extrabold">{t.trackTitle}</h2>
             <p className={`text-[12px] mt-0.5 ${isDark ? "text-white/60" : "text-[#64748B]"}`}>
               {t.trackSubtitle}
             </p>
+            {trackedPhone && (
+              <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-300">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                <span>{t.autoTrackedPhonePrefix || "Auto-tracked phone:"} {trackedPhone}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -534,7 +542,8 @@ export function MyPassesTab({
                   <div className="min-w-0">
                     <span className="font-mono text-sm font-black text-[#CB9D2A] block truncate">{m.reference}</span>
                     <span className={`text-[11px] block ${isDark ? "text-white/60" : "text-[#64748B]"}`}>
-                      {m.applicationDate || ""} {m.expirationDate ? `→ ${m.expirationDate}` : ""}
+                      {formatEthiopianCalendarDate(m.applicationDate || m.validityStartDate || m.createdAt, language)}
+                      {m.expirationDate ? ` → ${formatEthiopianCalendarDate(m.expirationDate, language)}` : ""}
                     </span>
                   </div>
                   <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${resolveLifecycleBadge(m, t).pillClass}`}>

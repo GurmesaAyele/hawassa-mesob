@@ -104,7 +104,8 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
   const [savedPasses, setSavedPasses] = useState(() => readStoredJson("vip_saved_passes", []));
   const [modalTicket, setModalTicket] = useState(null);
 
-  // My Passes: Single-field Reference or Phone lookup
+  // My Passes: Automatic Phone Tracking + Anytime Search
+  const [trackedPhone, setTrackedPhone] = useState(() => localStorage.getItem("vip_tracked_phone") || "");
   const [quickQuery, setQuickQuery] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState("");
@@ -240,6 +241,30 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
     fetchInstitutions();
   }, [fetchInstitutions]);
 
+  const syncTrackedPhonePasses = useCallback(async (phoneToSync) => {
+    const cleanPhone = String(phoneToSync || "").trim();
+    if (!cleanPhone) return;
+    try {
+      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: cleanPhone }),
+      });
+      if (!res.ok) return;
+      const json = await res.json();
+      const matches = Array.isArray(json.matches) && json.matches.length > 0 ? json.matches : (json.data ? [json.data] : []);
+      matches.forEach(upsertSavedPass);
+    } catch {
+      // silent automatic phone sync
+    }
+  }, [upsertSavedPass]);
+
+  useEffect(() => {
+    if (trackedPhone && activeTab === 1) {
+      syncTrackedPhonePasses(trackedPhone);
+    }
+  }, [trackedPhone, activeTab, syncTrackedPhonePasses]);
+
   const refreshVisiblePassLive = useCallback(async (refCode) => {
     if (!refCode) return;
     try {
@@ -276,6 +301,7 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       const modalRef = modalTicket?.reference || modalTicket?.applicationReference || modalTicket?.ticketCode;
       if (activeRef) refreshVisiblePassLive(activeRef);
       if (modalRef && modalRef !== activeRef) refreshVisiblePassLive(modalRef);
+      if (trackedPhone) syncTrackedPhonePasses(trackedPhone);
     };
     try {
       es = new EventSource(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}/stream`);
@@ -338,6 +364,14 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
         if (cancelled) return;
 
         if (data?.isConfirmed || ["CONFIRMED", "QUEUED", "SERVING", "USED"].includes(data?.ticketStatus)) {
+          const phoneForTracking = (data.citizenPhone || citizenPhone || localStorage.getItem("vip_tracked_phone") || "").trim();
+          if (phoneForTracking) {
+            try {
+              localStorage.setItem("vip_tracked_phone", phoneForTracking);
+            } catch {}
+            setTrackedPhone(phoneForTracking);
+            syncTrackedPhonePasses(phoneForTracking);
+          }
           setActivePass(data);
           upsertSavedPass(data);
           setStep(4);
@@ -467,6 +501,10 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       }
 
       localStorage.setItem("vip_application_reference", appRef);
+      if (citizenPhone.trim()) {
+        localStorage.setItem("vip_tracked_phone", citizenPhone.trim());
+        setTrackedPhone(citizenPhone.trim());
+      }
 
       if (["CONFIRMED", "QUEUED", "SERVING", "USED"].includes(existingStatus)) {
         const statusRes = await fetch(
@@ -552,6 +590,13 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       if (!res.ok) throw new Error(json?.error || "No matching ticket found.");
       const matches = Array.isArray(json.matches) && json.matches.length > 0 ? json.matches : [json.data];
       matches.forEach(upsertSavedPass);
+      const qClean = quickQuery.trim().replace(/[\s\-()]/g, "");
+      if (!/[A-Za-z]/.test(qClean) && /^(\+?251|0)?[79]\d{8}$/.test(qClean)) {
+        try {
+          localStorage.setItem("vip_tracked_phone", quickQuery.trim());
+        } catch {}
+        setTrackedPhone(quickQuery.trim());
+      }
       setQuickMatches(matches);
       if (matches.length === 1) setModalTicket(matches[0]);
     } catch (err) {
@@ -1315,6 +1360,7 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
             language={language}
             isDark={isDark}
             savedPasses={savedPasses}
+            trackedPhone={trackedPhone}
             onOpenPass={(pass) => setModalTicket(pass)}
             quickQuery={quickQuery}
             setQuickQuery={setQuickQuery}
