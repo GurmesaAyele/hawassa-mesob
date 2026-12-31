@@ -60,8 +60,7 @@ const VIPTicket = () => {
     }
   });
   const [modalTicket, setModalTicket] = useState(null);
-  const [quickRef, setQuickRef] = useState('');
-  const [quickPhone, setQuickPhone] = useState('');
+  const [quickQuery, setQuickQuery] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState('');
   const [quickMatches, setQuickMatches] = useState([]);
@@ -186,9 +185,38 @@ const VIPTicket = () => {
       return;
     }
     fetchAvailability();
-    const timer = setInterval(fetchAvailability, 20000);
-    return () => clearInterval(timer);
-  }, [isOpen, fetchAvailability]);
+    let es = null;
+    const onQueueEvent = () => {
+      fetchAvailability();
+      const liveRef = paymentStatus?.applicationReference || paymentStatus?.ticketCode;
+      const modalRef = modalTicket?.reference || modalTicket?.applicationReference;
+      if (liveRef) {
+        fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_PAYMENTS_STATUS}/${encodeURIComponent(liveRef)}`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => {
+            if (j?.data) setPaymentStatus(j.data);
+          })
+          .catch(() => {});
+      }
+      if (modalRef && modalRef !== liveRef) {
+        fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_PAYMENTS_STATUS}/${encodeURIComponent(modalRef)}`, { cache: 'no-store' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => {
+            if (j?.data) setModalTicket((prev) => (prev ? { ...prev, ...j.data } : prev));
+          })
+          .catch(() => {});
+      }
+    };
+    try {
+      es = new EventSource(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}/stream`);
+      es.addEventListener('queue_update', onQueueEvent);
+    } catch {}
+    const timer = setInterval(fetchAvailability, 15000);
+    return () => {
+      if (es) es.close();
+      clearInterval(timer);
+    };
+  }, [isOpen, fetchAvailability, paymentStatus?.applicationReference, paymentStatus?.ticketCode, modalTicket?.reference, modalTicket?.applicationReference]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -594,7 +622,7 @@ const VIPTicket = () => {
       const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reference: quickRef.trim(), phone: quickPhone.trim() }),
+        body: JSON.stringify({ query: quickQuery.trim() }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || 'No matching ticket found.');
@@ -912,6 +940,14 @@ const VIPTicket = () => {
                 {!isInstalled && (
                   <InstallAppButton variant="vip" compact label={vipT.installVipAppLabel || 'Install VIP App'} appName="Hawassa MESOB VIP Ticket" />
                 )}
+                {availability && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-black/25 border border-white/20 px-3 py-1 text-xs font-bold text-white">
+                    <span className={`w-2 h-2 rounded-full ${availability.acceptingCustomers ? 'bg-emerald-400' : 'bg-red-400'}`} />
+                    <span>
+                      {availability.placesRemaining} / {availability.dailyCapacity ?? 30} {vipT.placesRemaining}
+                    </span>
+                  </span>
+                )}
               </div>
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-extrabold tracking-tight">
                 {desktopTab === 'book' && step === 1 && (t.title || 'VIP Ticket Service')}
@@ -1050,10 +1086,8 @@ const VIPTicket = () => {
               isDark={isDesktopDark}
               savedPasses={savedPasses}
               onOpenPass={(pass) => setModalTicket(pass)}
-              quickRef={quickRef}
-              setQuickRef={setQuickRef}
-              quickPhone={quickPhone}
-              setQuickPhone={setQuickPhone}
+              quickQuery={quickQuery}
+              setQuickQuery={setQuickQuery}
               quickBusy={quickBusy}
               quickError={quickError}
               quickMatches={quickMatches}
@@ -1832,7 +1866,7 @@ const VIPTicket = () => {
               </div>
             </div>
 
-            {/* Compact White VIP Ticket Pass matching physical pass styling */}
+            {/* Compact White VIP Ticket Pass matching physical pass styling + live status & order/expiry dates */}
             <div className="w-full flex justify-center items-start overflow-visible transition-all duration-200 mb-6">
               <div
                 id="vip-modal-ticket-pass"
@@ -1841,119 +1875,16 @@ const VIPTicket = () => {
                   transformOrigin: 'top center',
                   transition: 'transform 0.2s cubic-bezier(0.4, 0, 0.2, 1)'
                 }}
-                className="relative w-full max-w-[340px] sm:max-w-[360px] mx-auto bg-white rounded-3xl border-2 border-[#CB9D2A] shadow-2xl overflow-hidden text-slate-900 text-left transition-all"
+                className="w-full max-w-[370px] mx-auto"
               >
-                {/* Top Section */}
-                <div className="p-4 sm:p-5 pb-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xl sm:text-2xl font-black tracking-wider text-[#B8860B] font-sans uppercase">
-                      VIP TICKET
-                    </span>
-                    <span className="bg-emerald-50 text-emerald-700 border border-emerald-400 font-bold text-[10px] sm:text-xs px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                      CONFIRMED
-                    </span>
-                  </div>
-
-                  <div className="mt-3.5">
-                    <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
-                      {t.applicationReference}
-                    </p>
-                    <p className="text-base sm:text-lg font-mono font-extrabold text-slate-900 tracking-tight break-all">
-                      {paymentStatus.applicationReference}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 mt-3 pt-1">
-                    <div>
-                      <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
-                        Amount
-                      </p>
-                      <p className="text-xs sm:text-sm font-extrabold text-slate-900">
-                        {paymentStatus.amount || 1000} {paymentStatus.currency || 'ETB'}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
-                        Payment Method
-                      </p>
-                      <p className="text-xs sm:text-sm font-extrabold text-slate-900 capitalize truncate">
-                        {paymentStatus.paymentMethod || 'Chapa'}
-                      </p>
-                    </div>
-                  </div>
-
-                  {formData.citizenName && (
-                    <div className="mt-2.5 pt-2 border-t border-gray-100 flex items-center justify-between">
-                      <span className="text-[9px] font-bold text-gray-400 uppercase tracking-widest">
-                        {t.citizenName}
-                      </span>
-                      <span className="text-xs font-bold text-slate-800 truncate ml-2">
-                        {formData.citizenName}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Selected Services from all institutions */}
-                  <div className="mt-3 pt-2.5 border-t border-gray-100">
-                    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1.5 flex items-center gap-1">
-                      <span>{t.selectedServices}</span>
-                      {finalTicketServices.length > 0 && (
-                        <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 font-bold">
-                          {finalTicketServices.length}
-                        </span>
-                      )}
-                    </p>
-                    <div className="space-y-1.5">
-                      {finalTicketServices.map((service, idx) => (
-                        <div key={service.id || idx} className="bg-amber-50/70 border border-amber-200/70 rounded-lg p-1.5 text-xs flex items-center gap-2">
-                          <span className="w-3.5 h-3.5 rounded-full bg-[#CB9D2A] text-white flex items-center justify-center text-[8px] font-black flex-shrink-0">
-                            ✓
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-[11px] sm:text-xs font-bold text-slate-900 truncate">
-                              {resolveLocalizedValue(service.title, language) || resolveLocalizedValue(service.name, language)}
-                            </p>
-                            {service.institutionName && (
-                              <p className="text-[9px] text-amber-800/90 font-semibold truncate">
-                                {resolveLocalizedValue(service.institutionName, language)}
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Perforation Divider with Notches */}
-                <div className="relative py-1 flex items-center justify-center select-none">
-                  <div className="absolute -left-3 w-6 h-6 bg-gray-50 dark:bg-[#0F1419] rounded-full border-r-2 border-[#CB9D2A] -translate-y-1/2 top-1/2"></div>
-                  <div className="w-full flex items-center justify-between px-5 overflow-hidden">
-                    {Array.from({ length: 20 }).map((_, i) => (
-                      <span key={i} className="w-1.5 h-1.5 rounded-full bg-gray-200 inline-block flex-shrink-0 mx-0.5"></span>
-                    ))}
-                  </div>
-                  <div className="absolute -right-3 w-6 h-6 bg-gray-50 dark:bg-[#0F1419] rounded-full border-l-2 border-[#CB9D2A] -translate-y-1/2 top-1/2"></div>
-                </div>
-
-                {/* Bottom Section with QR code */}
-                <div className="p-4 sm:p-5 pt-2.5 bg-white text-center">
-                  <p className="text-xs font-bold text-slate-800 mb-1.5">Your Digital VIP Ticket</p>
-                  <div className="relative inline-block p-2.5 bg-white rounded-xl border border-gray-100">
-                    <span className="absolute top-1.5 left-1.5 w-4 h-4 border-t-2 border-l-2 border-[#CB9D2A] rounded-tl-sm pointer-events-none"></span>
-                    <span className="absolute top-1.5 right-1.5 w-4 h-4 border-t-2 border-r-2 border-[#CB9D2A] rounded-tr-sm pointer-events-none"></span>
-                    <span className="absolute bottom-1.5 left-1.5 w-4 h-4 border-b-2 border-l-2 border-[#CB9D2A] rounded-bl-sm pointer-events-none"></span>
-                    <span className="absolute bottom-1.5 right-1.5 w-4 h-4 border-b-2 border-r-2 border-[#CB9D2A] rounded-br-sm pointer-events-none"></span>
-                    <img
-                      src={paymentStatus.qrCodeUrl || `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(paymentStatus.applicationReference)}`}
-                      alt="VIP Ticket QR Code"
-                      className="w-28 h-28 sm:w-32 sm:h-32 object-contain mx-auto"
-                    />
-                  </div>
-                  <p className="text-[10px] text-gray-500 mt-2 mb-1 max-w-[220px] mx-auto leading-tight">
-                    {t.checkInInstructions}
-                  </p>
-                </div>
+                <VipPassCard
+                  ticket={paymentStatus}
+                  language={language}
+                  isDarkMode={isDesktopDark}
+                  fallbackCitizenName={formData.citizenName}
+                  fallbackServices={finalTicketServices}
+                  showZoomToolbar={false}
+                />
               </div>
             </div>
 

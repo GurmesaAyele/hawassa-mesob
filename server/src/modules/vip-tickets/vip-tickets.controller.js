@@ -264,6 +264,8 @@ export function formatVipApplication(ticket, fallbackServices = [], options = {}
     status: lifecycle.effectiveTicketStatus,
     ticketStatus: lifecycle.effectiveTicketStatus,
     lifecycleStatus: lifecycle.lifecycleStatus,
+    serviceProcessingStatus: ticket.serviceProcessingStatus || "PENDING",
+    isServed: lifecycle.lifecycleStatus === "USED" || ticket.serviceProcessingStatus === "COMPLETED",
     isAvailable: lifecycle.isAvailable,
     isExpired: lifecycle.isExpired,
     isCancelled: lifecycle.isCancelled,
@@ -696,19 +698,120 @@ export async function submitVipApplication(req, res) {
  */
 export async function trackVipApplication(req, res) {
   try {
-    const { reference, ticketCode, phone, citizenPhone } = req.body || {};
+    const { query, reference, ticketCode, phone, citizenPhone } = req.body || {};
 
     const rawReference = reference || ticketCode;
     const rawPhone = phone || citizenPhone;
+    const hasRefInput = typeof rawReference === "string" && Boolean(rawReference.trim());
+    const hasPhoneInput = typeof rawPhone === "string" && Boolean(rawPhone.trim());
+    const hasSingleQuery = typeof query === "string" && Boolean(query.trim());
 
-    // 1. Validate inputs
-    if (!rawReference || typeof rawReference !== "string" || !rawReference.trim()) {
-      return res.status(400).json({
-        error: "Validation failed: 'reference' is required.",
+    const vipSettings = await getVipSettings(prisma);
+    await enforceExpiredVipTickets(prisma, vipSettings);
+
+    // ─── Case A: Single-field lookup (query, or reference-only, or phone-only) ───
+    if (hasSingleQuery || hasRefInput !== hasPhoneInput) {
+      const singleInput = (hasSingleQuery ? query : hasRefInput ? rawReference : rawPhone).trim();
+      const cleanedNoSep = singleInput.replace(/[\s\-()]/g, "");
+      const looksLikePhone =
+        !hasRefInput &&
+        !/[A-Za-z]/.test(cleanedNoSep) &&
+        /^(\+?251|0)[79]\d{8}$/.test(cleanedNoSep);
+
+      if (looksLikePhone || (!hasRefInput && hasPhoneInput)) {
+        const normalizedPhone = normalizePhoneNumber(singleInput);
+        if (!normalizedPhone) {
+          return res.status(400).json({
+            error: "Validation failed: enter a valid VIP reference code or Ethiopian phone number (e.g. 0911223344).",
+          });
+        }
+        const suffix = normalizedPhone.slice(-9);
+        const candidates = await prisma.vip_tickets.findMany({
+          where: {
+            citizenPhone: { endsWith: suffix },
+          },
+          include: getTicketQueryInclude(),
+          orderBy: { createdAt: "desc" },
+        });
+        const phoneMatches = candidates.filter((t) => arePhoneNumbersMatching(t.citizenPhone, normalizedPhone));
+        if (phoneMatches.length === 0) {
+          return res.status(404).json({
+            error: "No VIP application found matching that phone number.",
+          });
+        }
+        const formatted = phoneMatches.map((t) => formatVipApplication(t, [], { settings: vipSettings }));
+        return res.status(200).json({
+          success: true,
+          multipleMatches: formatted.length > 1,
+          data: formatted[0],
+          matches: formatted,
+        });
+      }
+
+      // Single-input reference lookup (also falls back to phone if user typed 9+ digits without 0/+251)
+      const searchRes = await searchTicketsByReference(prisma, singleInput, {
+        include: getTicketQueryInclude(),
+        minPartialLength: 4,
+      });
+
+      if (searchRes.matches.length > 0) {
+        const exactMatch =
+          searchRes.matches.find((t) => matchTicketReference(t.ticketCode, singleInput).exact) ||
+          (searchRes.matches.length === 1 ? searchRes.matches[0] : null);
+
+        if (!exactMatch && searchRes.matches.length > 1) {
+          const formattedMatches = searchRes.matches.map((t) =>
+            formatVipApplication(t, [], { settings: vipSettings })
+          );
+          return res.status(200).json({
+            success: true,
+            multipleMatches: true,
+            message: `Found ${formattedMatches.length} VIP applications matching '${singleInput}'. Select one below or enter more characters.`,
+            data: formattedMatches[0],
+            matches: formattedMatches,
+          });
+        }
+
+        return res.status(200).json({
+          success: true,
+          data: formatVipApplication(exactMatch, [], { settings: vipSettings }),
+        });
+      }
+
+      // Fallback: check normalized phone if numeric input >= 9 digits
+      const fallbackPhone = !/[A-Za-z]/.test(cleanedNoSep) ? normalizePhoneNumber(singleInput) : null;
+      if (fallbackPhone) {
+        const suffix = fallbackPhone.slice(-9);
+        const candidates = await prisma.vip_tickets.findMany({
+          where: { citizenPhone: { endsWith: suffix } },
+          include: getTicketQueryInclude(),
+          orderBy: { createdAt: "desc" },
+        });
+        const phoneMatches = candidates.filter((t) => arePhoneNumbersMatching(t.citizenPhone, fallbackPhone));
+        if (phoneMatches.length > 0) {
+          const formatted = phoneMatches.map((t) => formatVipApplication(t, [], { settings: vipSettings }));
+          return res.status(200).json({
+            success: true,
+            multipleMatches: formatted.length > 1,
+            data: formatted[0],
+            matches: formatted,
+          });
+        }
+      }
+
+      return res.status(404).json({
+        error: "No matching VIP application found for that reference code or phone number.",
       });
     }
 
-    if (!rawPhone || typeof rawPhone !== "string" || !rawPhone.trim()) {
+    // ─── Case B: Strict Dual-Field Lookup (reference + phone) ───
+    if (!hasRefInput) {
+      return res.status(400).json({
+        error: "Validation failed: 'query' or 'reference' is required.",
+      });
+    }
+
+    if (!hasPhoneInput) {
       return res.status(400).json({
         error: "Validation failed: 'phone' is required.",
       });
@@ -722,8 +825,6 @@ export async function trackVipApplication(req, res) {
     }
 
     const cleanRef = rawReference.trim();
-    const vipSettings = await getVipSettings(prisma);
-    await enforceExpiredVipTickets(prisma, vipSettings);
 
     // 2. Intelligent normalized lookup (handles case, hyphens, spaces, omitted VIP prefix, and partials)
     const searchRes = await searchTicketsByReference(prisma, cleanRef, {
@@ -743,8 +844,6 @@ export async function trackVipApplication(req, res) {
       });
     }
 
-    // If a short partial code matched multiple tickets belonging to this customer,
-    // return an exact match if unambiguous, or return disambiguating list cleanly
     const exactMatch =
       ownMatches.find((t) => matchTicketReference(t.ticketCode, cleanRef).exact) ||
       (ownMatches.length === 1 ? ownMatches[0] : null);

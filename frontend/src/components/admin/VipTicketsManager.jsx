@@ -276,7 +276,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#294491]">
-                Real-Time Daily Quota &amp; Operating Schedule
+                Super Admin / Manager Daily Quota &amp; Operating Schedule
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-600">
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold border ${

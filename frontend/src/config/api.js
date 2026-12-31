@@ -59,6 +59,8 @@ export const API_CONFIG = {
     // [{ id, title, content, date, priority?, type? }]
     ANNOUNCEMENTS: '/api/announcements',
 
+    GALLERY: '/api/gallery',
+
     SERVICES: '/api/services',
     CHATBOT: '/api/chat', // Chatbot API (now uses proxy)
     CONTACT: '/api/contact',

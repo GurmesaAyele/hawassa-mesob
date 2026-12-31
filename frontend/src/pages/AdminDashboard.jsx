@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import InstitutionManager from "../components/admin/InstitutionManager";
 import ServiceManager from "../components/admin/ServiceManager";
 import HomeContentManager from "../components/admin/HomeContentManager";
+import GalleryManager from "../components/admin/GalleryManager";
 import MessagesManager from "../components/admin/MessagesManager";
 import SiteSettingsManager from "../components/admin/SiteSettingsManager";
 import VipTicketsManager from "../components/admin/VipTicketsManager";
@@ -29,6 +30,7 @@ const SECTIONS = [
   { id: "messages", label: "Messages", superAdminOnly: true },
   { id: "site-settings", label: "Location & contact" },
   { id: "home", label: "Home content" },
+  { id: "gallery", label: "About gallery" },
 ];
 
 function getSessionExpiry(token) {
@@ -908,6 +910,9 @@ export default function AdminDashboard() {
               Homepage links are not included in the documented content endpoints and remain unchanged.
             </p>
           </>
+        )}
+        {!isStaff && section === "gallery" && (
+          <GalleryManager readOnly={!isSuperAdmin && !isOperator} />
         )}
         {!isOperator && section === "vip-tickets" && (
           <VipTicketsManager currentUser={currentUser} institutions={institutions} />

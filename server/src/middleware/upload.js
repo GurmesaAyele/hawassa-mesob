@@ -120,3 +120,59 @@ export function handleLogoUpload(req, res, next) {
     next();
   });
 }
+
+const galleryUpload = multer({
+  storage,
+  limits: {
+    fileSize: 5 * 1024 * 1024, // 5MB maximum limit for gallery photos
+  },
+  fileFilter: (_req, file, cb) => {
+    const allowedMime = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowedMime.includes(file.mimetype)) {
+      return cb(new Error("Invalid file type. Only JPEG, PNG, and WebP are allowed."));
+    }
+    cb(null, true);
+  },
+});
+
+/**
+ * Express middleware to handle multipart form data with gallery image upload ("image").
+ */
+export function handleGalleryImageUpload(req, res, next) {
+  const contentType = req.headers["content-type"] || "";
+  if (!contentType.includes("multipart/form-data")) {
+    return next();
+  }
+
+  galleryUpload.single("image")(req, res, async (err) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return res.status(400).json({ error: "Gallery image must be 5 MB or smaller." });
+      }
+      return res.status(400).json({ error: err.message });
+    } else if (err) {
+      return res.status(400).json({ error: err.message });
+    }
+
+    if (req.file) {
+      if (!isValidImageBuffer(req.file.buffer)) {
+        return res.status(400).json({
+          error: "Invalid image content. File header does not match valid JPEG, PNG, or WebP.",
+        });
+      }
+
+      try {
+        const secureUrl = await uploadBufferToCloudinary(req.file.buffer, "hawassa-mesob/gallery");
+        req.cloudinaryUrl = secureUrl;
+        req.body.imageUrl = secureUrl;
+      } catch (uploadErr) {
+        console.error("Cloudinary gallery upload error:", uploadErr.message || uploadErr);
+        return res.status(502).json({
+          error: "Failed to upload gallery image to Cloudinary storage. Please check cloud credentials or provide an image URL.",
+        });
+      }
+    }
+
+    next();
+  });
+}

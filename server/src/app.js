@@ -10,6 +10,7 @@ import videoRoutes from "./modules/videos/videos.routes.js";
 import mapRoutes, { contactRouter } from "./modules/map/map.routes.js";
 import newsRoutes from "./modules/news/news.routes.js";
 import announcementRoutes from "./modules/announcements/announcements.routes.js";
+import galleryRoutes from "./modules/gallery/gallery.routes.js";
 import vipTicketRoutes from "./modules/vip-tickets/vip-tickets.routes.js";
 import adminVipTicketRoutes from "./modules/vip-tickets/admin-vip-tickets.routes.js";
 import vipPaymentRoutes from "./modules/vip-payments/vip-payments.routes.js";
@@ -141,6 +142,7 @@ app.use("/api/messages", messagesAliasRouter);
 
 app.use("/api/news", newsRoutes);
 app.use("/api/announcements", announcementRoutes);
+app.use("/api/gallery", galleryRoutes);
 
 // ─── 404 Handler ──────────────────────────────────────────────
 app.use((req, res) => {

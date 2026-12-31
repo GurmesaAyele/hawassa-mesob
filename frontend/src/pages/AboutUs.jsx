@@ -3,6 +3,7 @@ import Navbar from '../components/Navbar';
 import NewsSection from '../components/NewsSection';
 import VideosSection from '../components/VideosSection';
 import AnnouncementsSection from '../components/AnnouncementsSection';
+import GallerySection from '../components/GallerySection';
 import Chatbot from '../components/Chatbot';
 import VIPTicket from '../components/VIPTicket';
 import Footer from '../components/Footer';
@@ -146,6 +147,9 @@ const AboutUs = () => {
 
       {/* Announcements Section */}
       <AnnouncementsSection language={language} />
+
+      {/* Center Photo Gallery Section */}
+      <GallerySection language={language} />
 
       {/* Footer */}
       <Footer />

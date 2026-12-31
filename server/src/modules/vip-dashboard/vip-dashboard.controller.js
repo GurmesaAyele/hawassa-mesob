@@ -303,6 +303,9 @@ export async function getPublicVipDashboard(req, res) {
       prisma.vip_ticket_services.findMany({
         where: {
           serviceProcessingStatus: { in: ["PENDING", "IN_PROGRESS", "COMPLETED"] },
+          ticket: {
+            status: { in: ["PENDING", "CONFIRMED", "QUEUED", "SERVING"] },
+          },
         },
         include: {
           ticket: {
@@ -332,6 +335,7 @@ export async function getPublicVipDashboard(req, res) {
       prisma.vip_tickets.findMany({
         where: {
           serviceProcessingStatus: "PENDING",
+          status: { in: ["PENDING", "CONFIRMED", "QUEUED", "SERVING"] },
         },
         select: {
           id: true,

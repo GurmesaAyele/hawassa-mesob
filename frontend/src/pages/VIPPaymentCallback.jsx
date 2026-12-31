@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { API_CONFIG, resolveLocalizedValue } from '../config/api';
+import { VIP_STRINGS } from '../components/vip/vipStrings';
+import { resolveLifecycleBadge } from '../components/vip/VipPassCard';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 
@@ -291,8 +293,34 @@ const VIPPaymentCallback = () => {
     };
 
     fetchTicket();
-    return () => { isSubscribed = false; };
-  }, [paymentData?.applicationReference, paymentData?.ticketCode, searchParams]);
+
+    let es = null;
+    if (status === 'success') {
+      const refreshLiveStatus = async () => {
+        try {
+          const res = await fetch(
+            `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_PAYMENTS_STATUS}/${encodeURIComponent(activeRef)}`,
+            { cache: 'no-store' }
+          );
+          if (res.ok) {
+            const json = await res.json();
+            if (json?.data && isSubscribed) {
+              setPaymentData((prev) => (prev ? { ...prev, ...json.data } : json.data));
+            }
+          }
+        } catch {}
+      };
+      try {
+        es = new EventSource(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}/stream`);
+        es.addEventListener('queue_update', refreshLiveStatus);
+      } catch {}
+    }
+
+    return () => {
+      isSubscribed = false;
+      if (es) es.close();
+    };
+  }, [paymentData?.applicationReference, paymentData?.ticketCode, searchParams, status]);
 
   const handleRetry = () => {
     navigate('/vip');
@@ -905,15 +933,21 @@ const VIPPaymentCallback = () => {
                 >
                   {/* Top Section */}
                   <div className="p-4 sm:p-5 pb-2.5">
-                    {/* VIP TICKET & CONFIRMED Status Badge */}
-                    <div className="flex items-center justify-between">
-                      <h1 className="text-xl sm:text-2xl font-black tracking-wider text-[#B8860B] drop-shadow-sm font-sans uppercase">
-                        {t.vipTicket}
-                      </h1>
-                      <span className="bg-emerald-50 text-emerald-700 border border-emerald-400/80 font-bold text-[10px] sm:text-xs px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
-                        {t.confirmed}
-                      </span>
-                    </div>
+                    {/* VIP TICKET & Live Status Badge (AVAILABLE / SERVED / EXPIRED / CANCELLED) */}
+                    {(() => {
+                      const vipT = VIP_STRINGS[language] || VIP_STRINGS.English;
+                      const badge = resolveLifecycleBadge(paymentData, vipT);
+                      return (
+                        <div className="flex items-center justify-between">
+                          <h1 className="text-xl sm:text-2xl font-black tracking-wider text-[#B8860B] drop-shadow-sm font-sans uppercase">
+                            {t.vipTicket}
+                          </h1>
+                          <span className={`border font-bold text-[10px] sm:text-xs px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm ${badge.pillClass}`}>
+                            {badge.label}
+                          </span>
+                        </div>
+                      );
+                    })()}
 
                     {/* Application Reference */}
                     <div className="mt-3.5 text-left">
@@ -956,6 +990,30 @@ const VIPPaymentCallback = () => {
                         </span>
                       </div>
                     )}
+
+                    {/* Order Date & Expiry Date */}
+                    <div className="grid grid-cols-2 gap-3 mt-2.5 pt-2 border-t border-gray-100 text-left">
+                      <div>
+                        <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
+                          {(VIP_STRINGS[language] || VIP_STRINGS.English).orderDateLabel || 'ORDER DATE'}
+                        </p>
+                        <p className="text-[11px] font-bold text-slate-800">
+                          {paymentData.applicationDate ||
+                            paymentData.validityStartDate ||
+                            (paymentData.createdAt ? String(paymentData.createdAt).slice(0, 10) : '—')}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-bold text-gray-400 uppercase tracking-widest mb-0.5">
+                          {(VIP_STRINGS[language] || VIP_STRINGS.English).expiryDateLabel || 'EXPIRY DATE'}
+                        </p>
+                        <p className="text-[11px] font-bold text-slate-800">
+                          {paymentData.expirationDate ||
+                            (paymentData.expiresAt ? String(paymentData.expiresAt).slice(0, 10) : '—')}
+                          {paymentData.expirationEthiopianTime ? ` (${paymentData.expirationEthiopianTime} LT)` : ''}
+                        </p>
+                      </div>
+                    </div>
 
                     {/* Selected Services Section - Shows ALL services from all institutions */}
                     <div className="mt-3 pt-2.5 border-t border-gray-100 text-left">

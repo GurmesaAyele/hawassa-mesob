@@ -7,7 +7,9 @@ import {
 } from "./chapa.client.js";
 import { generateVipTicketQrCode } from "../../utils/qr.js";
 import { searchTicketsByReference } from "../vip-tickets/vip-reference.utils.js";
+import { broadcastQueueUpdate } from "../vip-dashboard/realtime.js";
 import {
+  computeTicketLifecycleDetails,
   computeTicketValidityWindow,
   enforceExpiredVipTickets,
   evaluateVipSchedule,
@@ -859,6 +861,21 @@ export async function verifyVipPayment(reference) {
     return { updatedPayment, updatedTicket };
   });
 
+  const settings = await getVipSettings(prisma);
+  const lifecycle = computeTicketLifecycleDetails(result.updatedTicket, settings);
+
+  try {
+    broadcastQueueUpdate({
+      type: "PAYMENT_CONFIRMED",
+      reference: result.updatedTicket.ticketCode,
+      ticketId: result.updatedTicket.id,
+      ticketStatus: result.updatedTicket.status,
+      lifecycleStatus: lifecycle.lifecycleStatus,
+    });
+  } catch {
+    // non-fatal broadcast guard
+  }
+
   return {
     status: 200,
     success: true,
@@ -869,7 +886,20 @@ export async function verifyVipPayment(reference) {
       merchantReference: result.updatedPayment.merchantReference,
       providerReference: result.updatedPayment.providerReference,
       paymentStatus: result.updatedPayment.status,
-      ticketStatus: result.updatedTicket.status,
+      ticketStatus: lifecycle.effectiveTicketStatus,
+      lifecycleStatus: lifecycle.lifecycleStatus,
+      serviceProcessingStatus: result.updatedTicket.serviceProcessingStatus || "PENDING",
+      isServed: lifecycle.lifecycleStatus === "USED" || result.updatedTicket.serviceProcessingStatus === "COMPLETED",
+      applicationDate: lifecycle.applicationDate,
+      applicationTime: lifecycle.applicationTime,
+      validityStartDate: lifecycle.validityStartDate,
+      validityStartTime: lifecycle.validityStartTime,
+      validityStartEthiopianTime: lifecycle.validityStartEthiopianTime,
+      expirationDate: lifecycle.expirationDate,
+      expirationTime: lifecycle.expirationTime,
+      expirationEthiopianTime: lifecycle.expirationEthiopianTime,
+      validFrom: lifecycle.validFrom,
+      expiresAt: lifecycle.expiresAt,
       isVerified: true,
       isConfirmed: true,
       isPending: false,
@@ -1012,6 +1042,8 @@ export async function getPaymentStatus(reference) {
 
   // Ensure confirmed tickets always expose their scannable QR code
   const qrCodeUrl = ticket ? (ticket.qrCodeUrl || (isConfirmed ? generateVipTicketQrCode(ticket.ticketCode) : null)) : null;
+  const vipSettingsForStatus = ticket ? await getVipSettings(prisma).catch(() => undefined) : undefined;
+  const lifecycle = ticket ? computeTicketLifecycleDetails(ticket, vipSettingsForStatus) : null;
 
   return {
     status: 200,
@@ -1022,7 +1054,22 @@ export async function getPaymentStatus(reference) {
       merchantReference: payment ? payment.merchantReference : null,
       providerReference: payment ? payment.providerReference : null,
       paymentStatus: payment ? payment.status : "NOT_INITIALIZED",
-      ticketStatus: ticket ? ticket.status : null,
+      ticketStatus: lifecycle ? lifecycle.effectiveTicketStatus : (ticket ? ticket.status : null),
+      lifecycleStatus: lifecycle ? lifecycle.lifecycleStatus : "PENDING",
+      serviceProcessingStatus: ticket?.serviceProcessingStatus || "PENDING",
+      isServed: Boolean(
+        lifecycle?.lifecycleStatus === "USED" || ticket?.serviceProcessingStatus === "COMPLETED"
+      ),
+      applicationDate: lifecycle?.applicationDate || null,
+      applicationTime: lifecycle?.applicationTime || null,
+      validityStartDate: lifecycle?.validityStartDate || null,
+      validityStartTime: lifecycle?.validityStartTime || null,
+      validityStartEthiopianTime: lifecycle?.validityStartEthiopianTime || null,
+      expirationDate: lifecycle?.expirationDate || null,
+      expirationTime: lifecycle?.expirationTime || null,
+      expirationEthiopianTime: lifecycle?.expirationEthiopianTime || null,
+      validFrom: lifecycle?.validFrom || null,
+      expiresAt: lifecycle?.expiresAt || null,
       amount: payment ? payment.amount : VIP_FEE,
       currency: payment ? payment.currency : VIP_CURRENCY,
       paymentMethod: payment ? payment.paymentMethod : null,
@@ -1034,6 +1081,7 @@ export async function getPaymentStatus(reference) {
       qrCodeUrl,
       errorMessage: payment ? payment.errorMessage : null,
       updatedAt: payment ? payment.updatedAt : ticket?.updatedAt,
+      createdAt: ticket ? ticket.createdAt : null,
       citizenName: ticket ? ticket.citizenName : null,
       citizenPhone: ticket ? ticket.citizenPhone : null,
       email: ticket ? ticket.email : null,

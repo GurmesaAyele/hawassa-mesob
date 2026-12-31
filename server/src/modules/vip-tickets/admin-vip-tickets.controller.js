@@ -814,13 +814,21 @@ export async function updateVipTicketServiceStatus(req, res) {
         serviceProcessingStatus: aggregateStatus,
         updatedAt: now,
       };
-      if (aggregateStatus === "IN_PROGRESS" && !ticket.servedAt) {
-        ticketUpdateData.servedAt = now;
+      if (aggregateStatus === "IN_PROGRESS") {
+        if (!ticket.servedAt) {
+          ticketUpdateData.servedAt = now;
+        }
+        if (["CONFIRMED", "QUEUED"].includes(ticket.status)) {
+          ticketUpdateData.status = "SERVING";
+        }
       }
       if (aggregateStatus === "COMPLETED") {
         ticketUpdateData.completedAt = now;
         if (!ticket.servedAt) {
           ticketUpdateData.servedAt = now;
+        }
+        if (!["CANCELLED", "EXPIRED"].includes(ticket.status)) {
+          ticketUpdateData.status = "USED";
         }
       }
 
@@ -836,11 +844,13 @@ export async function updateVipTicketServiceStatus(req, res) {
       include: getAdminTicketIncludes(),
     });
 
-    // Instantly notify public TV screens, staff counters, and admin dashboards
+    // Instantly notify public TV screens, staff counters, customer passes, and admin dashboards
     try {
       broadcastQueueUpdate({
-        type: "TICKET_STATUS_UPDATED",
+        type: updatedTicket?.status === "USED" ? "TICKET_SERVED" : "TICKET_STATUS_UPDATED",
         ticketId: ticket.id,
+        reference: ticket.ticketCode,
+        ticketStatus: updatedTicket?.status || ticket.status,
         status: serializeStatus(targetDbStatus),
       });
     } catch (notifyErr) {

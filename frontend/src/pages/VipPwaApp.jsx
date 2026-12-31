@@ -104,9 +104,8 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
   const [savedPasses, setSavedPasses] = useState(() => readStoredJson("vip_saved_passes", []));
   const [modalTicket, setModalTicket] = useState(null);
 
-  // My Passes: Quick Reference + Phone Verification
-  const [quickRef, setQuickRef] = useState("");
-  const [quickPhone, setQuickPhone] = useState("");
+  // My Passes: Single-field Reference or Phone lookup
+  const [quickQuery, setQuickQuery] = useState("");
   const [quickBusy, setQuickBusy] = useState(false);
   const [quickError, setQuickError] = useState("");
   const [quickMatches, setQuickMatches] = useState([]);
@@ -241,17 +240,51 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
     fetchInstitutions();
   }, [fetchInstitutions]);
 
+  const refreshVisiblePassLive = useCallback(async (refCode) => {
+    if (!refCode) return;
+    try {
+      const res = await fetch(
+        `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_PAYMENTS}/status/${encodeURIComponent(refCode)}`,
+        { cache: "no-store" }
+      );
+      if (!res.ok) return;
+      const json = await res.json();
+      const fresh = json?.data;
+      if (!fresh) return;
+      upsertSavedPass(fresh);
+      setActivePass((prev) =>
+        prev && (prev.reference === fresh.ticketCode || prev.applicationReference === fresh.ticketCode || prev.ticketCode === fresh.ticketCode)
+          ? { ...prev, ...fresh }
+          : prev
+      );
+      setModalTicket((prev) =>
+        prev && (prev.reference === fresh.ticketCode || prev.applicationReference === fresh.ticketCode || prev.ticketCode === fresh.ticketCode)
+          ? { ...prev, ...fresh }
+          : prev
+      );
+    } catch {
+      // non-fatal live pass refresh
+    }
+  }, [upsertSavedPass]);
+
   useEffect(() => {
     fetchLiveState();
     let es = null;
+    const onQueueEvent = () => {
+      fetchLiveState();
+      const activeRef = activePass?.reference || activePass?.applicationReference || activePass?.ticketCode;
+      const modalRef = modalTicket?.reference || modalTicket?.applicationReference || modalTicket?.ticketCode;
+      if (activeRef) refreshVisiblePassLive(activeRef);
+      if (modalRef && modalRef !== activeRef) refreshVisiblePassLive(modalRef);
+    };
     try {
       es = new EventSource(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}/stream`);
-      es.addEventListener("queue_update", () => fetchLiveState());
+      es.addEventListener("queue_update", onQueueEvent);
     } catch {}
     const syncTimer = setInterval(fetchLiveState, 15000);
     const clockTimer = setInterval(() => updateSyncedClockLabel(), 15000);
     const onVisible = () => {
-      if (!document.hidden) fetchLiveState();
+      if (!document.hidden) onQueueEvent();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
@@ -260,7 +293,7 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       clearInterval(clockTimer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [fetchLiveState, updateSyncedClockLabel]);
+  }, [fetchLiveState, updateSyncedClockLabel, refreshVisiblePassLive, activePass?.reference, activePass?.applicationReference, activePass?.ticketCode, modalTicket?.reference, modalTicket?.applicationReference, modalTicket?.ticketCode]);
 
   useEffect(() => {
     if (!initialService || !availability?.acceptingCustomers) return;
@@ -513,7 +546,7 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
       const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reference: quickRef.trim(), phone: quickPhone.trim() }),
+        body: JSON.stringify({ query: quickQuery.trim() }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json?.error || "No matching ticket found.");
@@ -1283,10 +1316,8 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
             isDark={isDark}
             savedPasses={savedPasses}
             onOpenPass={(pass) => setModalTicket(pass)}
-            quickRef={quickRef}
-            setQuickRef={setQuickRef}
-            quickPhone={quickPhone}
-            setQuickPhone={setQuickPhone}
+            quickQuery={quickQuery}
+            setQuickQuery={setQuickQuery}
             quickBusy={quickBusy}
             quickError={quickError}
             quickMatches={quickMatches}

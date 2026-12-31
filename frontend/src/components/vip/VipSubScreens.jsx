@@ -457,10 +457,8 @@ export function MyPassesTab({
   isDark,
   savedPasses,
   onOpenPass,
-  quickRef,
-  setQuickRef,
-  quickPhone,
-  setQuickPhone,
+  quickQuery,
+  setQuickQuery,
   quickBusy,
   quickError,
   quickMatches,
@@ -476,7 +474,7 @@ export function MyPassesTab({
 
   return (
     <div className="px-4 pt-4 pb-8 space-y-5">
-      {/* Track Existing Application Card matching my_passes_screen.dart */}
+      {/* Track Existing Application Card (Single Field: Reference Code OR Phone Number) */}
       <div
         className={`rounded-[22px] p-[18px] border shadow-[0_4px_12px_rgba(0,0,0,0.08)] ${
           isDark ? "bg-[#1E293B] border-[#334155]" : "bg-white border-[#E2E8F0]"
@@ -500,18 +498,10 @@ export function MyPassesTab({
           <input
             type="text"
             required
-            value={quickRef}
-            onChange={(e) => setQuickRef(e.target.value)}
-            placeholder={t.referencePlaceholder}
-            className={`${inputClass} uppercase font-mono`}
-          />
-          <input
-            type="tel"
-            required
-            value={quickPhone}
-            onChange={(e) => setQuickPhone(e.target.value)}
-            placeholder={t.citizenPhonePlaceholder}
-            className={inputClass}
+            value={quickQuery}
+            onChange={(e) => setQuickQuery(e.target.value)}
+            placeholder={t.singleTrackPlaceholder || t.referencePlaceholder}
+            className={`${inputClass} font-mono`}
           />
           <button
             type="submit"
@@ -530,19 +520,26 @@ export function MyPassesTab({
             </div>
           )}
 
-          {quickMatches.length > 1 && (
+          {quickMatches.length > 0 && (
             <div className="space-y-2 pt-1">
               {quickMatches.map((m) => (
                 <button
                   key={m.reference}
                   type="button"
                   onClick={() => onOpenPass(m)}
-                  className={`w-full rounded-[12px] border p-3 text-left flex items-center justify-between ${
+                  className={`w-full rounded-[12px] border p-3 text-left flex items-center justify-between gap-2 ${
                     isDark ? "bg-[#0F172A] border-[#334155]" : "bg-[#F8FAFC] border-[#E2E8F0]"
                   }`}
                 >
-                  <span className="font-mono text-sm font-black text-[#CB9D2A]">{m.reference}</span>
-                  <span className="text-xs font-bold">{resolveLifecycleBadge(m, t).label}</span>
+                  <div className="min-w-0">
+                    <span className="font-mono text-sm font-black text-[#CB9D2A] block truncate">{m.reference}</span>
+                    <span className={`text-[11px] block ${isDark ? "text-white/60" : "text-[#64748B]"}`}>
+                      {m.applicationDate || ""} {m.expirationDate ? `→ ${m.expirationDate}` : ""}
+                    </span>
+                  </div>
+                  <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${resolveLifecycleBadge(m, t).pillClass}`}>
+                    {resolveLifecycleBadge(m, t).label}
+                  </span>
                 </button>
               ))}
             </div>

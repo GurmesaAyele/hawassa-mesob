@@ -109,6 +109,16 @@ export const adminApi = {
   news: () => list("/news", { dispatchUnauthorized: false }),
   announcements: () => list("/announcements", { dispatchUnauthorized: false }),
   videos: () => list("/videos", { dispatchUnauthorized: false }),
+  gallery: () => list("/gallery", { dispatchUnauthorized: false }),
+  createGallery: (data) => request("/gallery", {
+    method: "POST",
+    body: data instanceof FormData ? data : JSON.stringify(data),
+  }),
+  updateGallery: (id, data) => request(`/gallery/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: data instanceof FormData ? data : JSON.stringify(data),
+  }),
+  deleteGallery: (id) => request(`/gallery/${encodeURIComponent(id)}`, { method: "DELETE" }),
   createInstitution: (data) => request("/institutions", {
     method: "POST",
     body: data instanceof FormData ? data : JSON.stringify(data),

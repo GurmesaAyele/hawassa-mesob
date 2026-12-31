@@ -4,7 +4,7 @@ import { VIP_STRINGS } from "./vipStrings";
 
 const LIFECYCLE_STYLES = {
   AVAILABLE: {
-    label: "CONFIRMED",
+    label: "AVAILABLE",
     pillClass: "bg-[#ECFDF5] border-[#34D399] text-[#047857]",
   },
   EXPIRED: {
@@ -16,7 +16,7 @@ const LIFECYCLE_STYLES = {
     pillClass: "bg-[#FEF2F2] border-[#EF4444] text-[#B91C1C]",
   },
   USED: {
-    label: "COMPLETED",
+    label: "SERVED",
     pillClass: "bg-[#EEF2FF] border-[#818CF8] text-[#3730A3]",
   },
   PENDING: {
@@ -26,13 +26,13 @@ const LIFECYCLE_STYLES = {
 };
 
 export function resolveLifecycleBadge(ticket, t = VIP_STRINGS.English) {
+  const proc = (ticket?.serviceProcessingStatus || ticket?.overallStatus || ticket?.status || "").toUpperCase();
+  if (proc === "COMPLETED" || ticket?.isServed === true) {
+    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "SERVED" };
+  }
   const key = (ticket?.lifecycleStatus || "").toUpperCase();
-  if (key === "AVAILABLE") {
-    return {
-      ...LIFECYCLE_STYLES.AVAILABLE,
-      statusKey: "AVAILABLE",
-      label: ticket?.isConfirmed === false ? (t.statusAvailable || "AVAILABLE") : (t.confirmed || "CONFIRMED"),
-    };
+  if (key === "USED") {
+    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "SERVED" };
   }
   if (key === "EXPIRED") {
     return { ...LIFECYCLE_STYLES.EXPIRED, statusKey: "EXPIRED", label: t.statusExpired || "EXPIRED" };
@@ -40,25 +40,29 @@ export function resolveLifecycleBadge(ticket, t = VIP_STRINGS.English) {
   if (key === "CANCELLED") {
     return { ...LIFECYCLE_STYLES.CANCELLED, statusKey: "CANCELLED", label: t.statusCancelled || "CANCELLED" };
   }
-  if (key === "USED") {
-    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "COMPLETED" };
+  if (key === "AVAILABLE") {
+    return {
+      ...LIFECYCLE_STYLES.AVAILABLE,
+      statusKey: "AVAILABLE",
+      label: t.statusAvailable || "AVAILABLE",
+    };
   }
   if (key === "PENDING") {
     return { ...LIFECYCLE_STYLES.PENDING, statusKey: "PENDING", label: t.statusPending || "PENDING" };
   }
 
   const raw = (ticket?.ticketStatus || ticket?.status || "").toUpperCase();
+  if (raw === "USED") {
+    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "SERVED" };
+  }
   if (raw === "EXPIRED") {
     return { ...LIFECYCLE_STYLES.EXPIRED, statusKey: "EXPIRED", label: t.statusExpired || "EXPIRED" };
   }
   if (raw === "CANCELLED") {
     return { ...LIFECYCLE_STYLES.CANCELLED, statusKey: "CANCELLED", label: t.statusCancelled || "CANCELLED" };
   }
-  if (raw === "USED") {
-    return { ...LIFECYCLE_STYLES.USED, statusKey: "USED", label: t.statusCompleted || "COMPLETED" };
-  }
   if (["CONFIRMED", "QUEUED", "SERVING"].includes(raw)) {
-    return { ...LIFECYCLE_STYLES.AVAILABLE, statusKey: "AVAILABLE", label: t.confirmed || "CONFIRMED" };
+    return { ...LIFECYCLE_STYLES.AVAILABLE, statusKey: "AVAILABLE", label: t.statusAvailable || "AVAILABLE" };
   }
   return { ...LIFECYCLE_STYLES.PENDING, statusKey: "PENDING", label: t.statusPending || "PENDING" };
 }
@@ -228,27 +232,30 @@ export default function VipPassCard({
             </div>
           </div>
 
-          {/* Validity & Expiration Dates (Server-tracked) */}
-          {(ticket.validityStartDate || ticket.expirationDate) && (
-            <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#F1F5F9] pt-2.5 text-[11px]">
-              <div>
-                <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
-                  {t.validityStartLabel || "VALIDITY START"}
-                </p>
-                <p className="font-bold text-[#1E293B] mt-0.5">
-                  {ticket.validityStartDate || "—"} {ticket.validityStartEthiopianTime ? `(${ticket.validityStartEthiopianTime} LT)` : ""}
-                </p>
-              </div>
-              <div>
-                <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
-                  {t.expiresOnLabel || "EXPIRES ON"}
-                </p>
-                <p className={`font-bold mt-0.5 ${badge.statusKey === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
-                  {ticket.expirationDate || "—"} {ticket.expirationEthiopianTime ? `(${ticket.expirationEthiopianTime} LT)` : ""}
-                </p>
-              </div>
+          {/* Order Date & Expiry Date (Always shown on Ticket Paper with Live Status) */}
+          <div className="mt-3 grid grid-cols-2 gap-3 border-t border-[#F1F5F9] pt-2.5 text-[11px]">
+            <div>
+              <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
+                {t.orderDateLabel || "ORDER DATE"}
+              </p>
+              <p className="font-bold text-[#1E293B] mt-0.5">
+                {ticket.applicationDate ||
+                  ticket.validityStartDate ||
+                  (ticket.createdAt ? String(ticket.createdAt).slice(0, 10) : "—")}
+                {ticket.validityStartEthiopianTime ? ` (${ticket.validityStartEthiopianTime} LT)` : ""}
+              </p>
             </div>
-          )}
+            <div>
+              <p className="text-[9px] font-extrabold tracking-[0.8px] uppercase text-[#94A3B8]">
+                {t.expiryDateLabel || "EXPIRY DATE"}
+              </p>
+              <p className={`font-bold mt-0.5 ${badge.statusKey === "EXPIRED" ? "text-[#B91C1C]" : "text-[#1E293B]"}`}>
+                {ticket.expirationDate ||
+                  (ticket.expiresAt ? String(ticket.expiresAt).slice(0, 10) : "—")}
+                {ticket.expirationEthiopianTime ? ` (${ticket.expirationEthiopianTime} LT)` : ""}
+              </p>
+            </div>
+          </div>
 
           {citizenName && (
             <div className="mt-3 border-t border-[#F1F5F9] pt-2.5 flex items-center justify-between gap-2">
