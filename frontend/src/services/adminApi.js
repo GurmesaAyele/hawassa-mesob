@@ -161,6 +161,7 @@ export const adminApi = {
       if (params.status && params.status !== "all") search.set("status", params.status);
       if (params.lifecycleStatus && params.lifecycleStatus !== "all") search.set("lifecycleStatus", params.lifecycleStatus);
       if (params.search) search.set("search", params.search);
+      if (params.refOnly) search.set("refOnly", "true");
       if (params.institutionId && params.institutionId !== "all") search.set("institutionId", params.institutionId);
       const query = search.toString();
       return request(`/admin/vip-tickets${query ? `?${query}` : ""}`);

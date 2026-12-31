@@ -577,25 +577,43 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
 
   const handleQuickTrack = async (e) => {
     e.preventDefault();
+    const rawQ = quickQuery.trim();
+    if (!rawQ) return;
     setQuickError("");
     setQuickMatches([]);
     setQuickBusy(true);
     try {
-      const res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
+      const qClean = rawQ.replace(/[\s\-()]/g, "");
+      const isPhoneLike = !/[A-Za-z]/.test(qClean) && /^(\+?251|0)?[79]\d{8}$/.test(qClean);
+      const payload = isPhoneLike ? { query: rawQ } : { query: rawQ, reference: rawQ };
+
+      let res = await fetch(`${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/track`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: quickQuery.trim() }),
+        body: JSON.stringify(payload),
       });
-      const json = await res.json();
+      let json = await res.json().catch(() => ({}));
+
+      if (!res.ok && !isPhoneLike && res.status === 400) {
+        const refRes = await fetch(
+          `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_TICKETS}/reference/${encodeURIComponent(rawQ)}`,
+          { cache: "no-store" }
+        );
+        const refJson = await refRes.json().catch(() => ({}));
+        if (refRes.ok && refJson?.data) {
+          res = refRes;
+          json = refJson;
+        }
+      }
+
       if (!res.ok) throw new Error(json?.error || "No matching ticket found.");
       const matches = Array.isArray(json.matches) && json.matches.length > 0 ? json.matches : [json.data];
       matches.forEach(upsertSavedPass);
-      const qClean = quickQuery.trim().replace(/[\s\-()]/g, "");
-      if (!/[A-Za-z]/.test(qClean) && /^(\+?251|0)?[79]\d{8}$/.test(qClean)) {
+      if (isPhoneLike) {
         try {
-          localStorage.setItem("vip_tracked_phone", quickQuery.trim());
+          localStorage.setItem("vip_tracked_phone", rawQ);
         } catch {}
-        setTrackedPhone(quickQuery.trim());
+        setTrackedPhone(rawQ);
       }
       setQuickMatches(matches);
       if (matches.length === 1) setModalTicket(matches[0]);

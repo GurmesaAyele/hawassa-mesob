@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { adminApi } from "../../services/adminApi";
 import { API_CONFIG } from "../../config/api";
+import { formatEthiopianCalendarDate } from "../../utils/ethiopianDate";
+import VipPassCard from "../vip/VipPassCard";
 import { EmptyState } from "./AdminFields";
 import { Skeleton, SkeletonVipTable } from "./AdminSkeleton";
 
@@ -50,6 +52,53 @@ function normalizeRefClient(val) {
     .replace(/[^A-Z0-9]/g, "");
 }
 
+function matchReferenceStrictly(storedRef, rawQuery) {
+  const storedNorm = normalizeRefClient(storedRef);
+  const queryNorm = normalizeRefClient(rawQuery);
+  if (!storedNorm || !queryNorm) return false;
+  const storedCore = storedNorm.startsWith("VIP") ? storedNorm.slice(3) : storedNorm;
+  const queryCore = queryNorm.startsWith("VIP") ? queryNorm.slice(3) : queryNorm;
+  if (storedNorm === queryNorm || (queryCore && storedCore === queryCore)) return true;
+  if (queryCore.length >= 3) {
+    return (
+      storedCore.startsWith(queryCore) ||
+      storedNorm.startsWith(queryNorm) ||
+      storedCore.includes(queryCore) ||
+      storedNorm.includes(queryNorm)
+    );
+  }
+  return false;
+}
+
+function resolveLogoUrl(logoPath) {
+  if (!logoPath || typeof logoPath !== "string") return null;
+  if (logoPath.startsWith("http") || logoPath.startsWith("data:")) return logoPath;
+  return `${API_CONFIG.BASE_URL}${logoPath.startsWith("/") ? "" : "/"}${logoPath}`;
+}
+
+function toCustomerPassTicket(ticket) {
+  if (!ticket) return null;
+  return {
+    ...ticket,
+    reference: ticket.reference || ticket.ticketCode,
+    ticketCode: ticket.ticketCode || ticket.reference,
+    citizenName: ticket.citizenName || ticket.person || "",
+    citizenPhone: ticket.citizenPhone || ticket.phone || "",
+    vipFee: ticket.vipFee ?? 1000,
+    currency: ticket.currency || "ETB",
+    paymentMethod: ticket.paymentMethod || "Chapa",
+    applicationDate: ticket.applicationDate || ticket.issuedAt,
+    createdAt: ticket.issuedAt || ticket.createdAt,
+    services: Array.isArray(ticket.services)
+      ? ticket.services.map((s) => ({
+          id: s.id || s.ticketServiceId,
+          title: s.title || s.name || "VIP Service",
+          provider: s.provider || s.institution || null,
+        }))
+      : [],
+  };
+}
+
 function formatDate(value) {
   if (!value) return "—";
   return new Intl.DateTimeFormat(undefined, {
@@ -94,6 +143,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const [orderingEnabledInput, setOrderingEnabledInput] = useState(true);
   const [disabledReasonInput, setDisabledReasonInput] = useState("");
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const [settingsLoadError, setSettingsLoadError] = useState("");
   const [settingsNotice, setSettingsNotice] = useState("");
   const [settingsError, setSettingsError] = useState("");
   const [settingsDirty, setSettingsDirty] = useState(false);
@@ -102,6 +152,17 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   const isStaff = currentUser?.role === "STAFF";
   const canModifyStatus = isStaff;
   const staffInstitution = currentUser?.institution;
+
+  const instLogoMap = useMemo(() => {
+    const map = {};
+    for (const inst of institutions || []) {
+      const logo = inst?.icon || inst?.logo || inst?.logoUrl || null;
+      if (!logo) continue;
+      if (inst.id) map[inst.id] = logo;
+      if (inst.code) map[String(inst.code).toUpperCase()] = logo;
+    }
+    return map;
+  }, [institutions]);
 
   const copyRef = (text) => {
     if (!text) return;
@@ -135,6 +196,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     try {
       const res = await adminApi.vipTickets.getSettings();
       if (res?.settings) {
+        setSettingsLoadError("");
         setVipSettings(res.settings);
         setVipMetrics(res.metrics || null);
         setVipIncome(res.income || null);
@@ -149,10 +211,12 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
           setDisabledReasonInput(res.settings.disabledReason || "");
         }
       }
-    } catch {
-      // ignore if role lacks access or endpoint temporarily unavailable
+    } catch (err) {
+      if (isSuperAdmin) {
+        setSettingsLoadError(err?.message || "Live settings & income stats are still syncing with server.");
+      }
     }
-  }, [settingsDirty]);
+  }, [settingsDirty, isSuperAdmin]);
 
   const fetchManagerQueues = useCallback(async () => {
     try {
@@ -181,11 +245,13 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
     try {
       const response = await adminApi.vipTickets.list({
         search: clean,
+        refOnly: true,
         limit: 20,
       });
-      const list = response?.data || [];
-      setManagerLookupTickets(list);
-      if (list.length === 0) {
+      const rawList = response?.data || [];
+      const strictMatches = rawList.filter((t) => matchReferenceStrictly(t.reference || t.ticketCode, clean));
+      setManagerLookupTickets(strictMatches);
+      if (strictMatches.length === 0) {
         setManagerLookupError(`No VIP ticket found matching "${clean}".`);
       }
     } catch (err) {
@@ -265,14 +331,23 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
 
     // 1. Live SSE listener for real-time ticket creation & status updates
     let eventSource = null;
+    let sseErrors = 0;
     try {
       const streamUrl = `${API_CONFIG.BASE_URL}${API_CONFIG.ENDPOINTS.VIP_DASHBOARD}/stream`;
       eventSource = new EventSource(streamUrl);
       eventSource.addEventListener("queue_update", () => {
+        sseErrors = 0;
         fetchTickets(true);
       });
-    } catch (err) {
-      console.warn("[Admin VIP Tickets] SSE stream error:", err);
+      eventSource.onerror = () => {
+        sseErrors += 1;
+        if (sseErrors >= 3 && eventSource) {
+          eventSource.close();
+          eventSource = null;
+        }
+      };
+    } catch {
+      // fallback polling remains active
     }
 
     // 2. High-frequency background polling (every 4s) to guarantee fresh data
@@ -327,8 +402,20 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
   return (
     <section className="space-y-4" aria-labelledby="vip-tickets-heading">
       {/* ─── Daily VIP Quota, Utilization & Manager Schedule Control ─── */}
-      {vipSettings && (
+      {(vipSettings || isSuperAdmin) && (
         <div className="rounded-2xl border border-stone-200/90 bg-white p-4 shadow-xs space-y-3">
+          {settingsLoadError && isSuperAdmin && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              <span>{settingsLoadError}</span>
+              <button
+                type="button"
+                onClick={fetchVipSettings}
+                className="rounded-lg bg-amber-200/70 hover:bg-amber-300 px-2.5 py-1 text-[11px] font-bold text-amber-950"
+              >
+                Retry Sync
+              </button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#294491]">
@@ -336,12 +423,12 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-stone-600">
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold border ${
-                  vipSchedule?.isServiceOpen
+                  (vipSchedule?.isServiceOpen ?? true)
                     ? "bg-emerald-50 text-emerald-800 border-emerald-200"
                     : "bg-red-50 text-red-800 border-red-200"
                 }`}>
-                  <span className={`h-1.5 w-1.5 rounded-full ${vipSchedule?.isServiceOpen ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
-                  {vipSchedule?.isServiceOpen ? "Service Open" : "Service Closed"}
+                  <span className={`h-1.5 w-1.5 rounded-full ${(vipSchedule?.isServiceOpen ?? true) ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                  {vipSchedule ? (vipSchedule.isServiceOpen ? "Service Open" : "Service Closed") : "Operating Schedule"}
                 </span>
                 <span className="font-semibold">
                   Hours: {vipSchedule?.displayWindow || "2:00 – 11:00 LT (08:00 – 17:00 EAT)"}
@@ -352,7 +439,7 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="rounded-xl bg-stone-50 border border-stone-200 px-3 py-1.5 text-center">
                 <p className="text-[10px] font-bold uppercase text-stone-400">Daily Quota</p>
-                <p className="text-base font-extrabold text-stone-900">{vipMetrics?.dailyCapacity ?? vipSettings.dailyQuota}</p>
+                <p className="text-base font-extrabold text-stone-900">{vipMetrics?.dailyCapacity ?? vipSettings?.dailyQuota ?? quotaInput}</p>
               </div>
               <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-1.5 text-center">
                 <p className="text-[10px] font-bold uppercase text-[#294491]">Ordered Today</p>
@@ -644,7 +731,16 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
                   {managerLookupTickets.map((ticket) => (
                     <div
                       key={ticket.id || ticket.reference}
-                      className="rounded-xl border border-stone-200 bg-stone-50/70 p-3 flex flex-wrap items-center justify-between gap-3"
+                      onClick={() => setSelectedTicketDetails(ticket)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setSelectedTicketDetails(ticket);
+                        }
+                      }}
+                      className="cursor-pointer rounded-xl border border-stone-200 bg-stone-50/70 hover:bg-blue-50/40 hover:border-[#294491]/40 transition-colors p-3 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -664,20 +760,26 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
                           {ticket.service || "VIP Priority Service"}
                         </p>
                         <p className="text-[11px] text-stone-500">
-                          Issued: {formatDate(ticket.issuedAt)} • Exp: {ticket.expirationDate || "—"}
+                          Order: {formatEthiopianCalendarDate(ticket.applicationDate || ticket.issuedAt, "English")} • Exp: {formatEthiopianCalendarDate(ticket.expirationDate || ticket.expiresAt, "English")}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => setSelectedTicketDetails(ticket)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedTicketDetails(ticket);
+                          }}
                           className="rounded-lg bg-[#294491] text-white px-3 py-1.5 text-xs font-bold hover:bg-[#1c3270]"
                         >
-                          View Ticket
+                          View Ticket Paper
                         </button>
                         <button
                           type="button"
-                          onClick={() => viewHistory(ticket)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            viewHistory(ticket);
+                          }}
                           className="rounded-lg border border-stone-300 bg-white text-stone-700 px-3 py-1.5 text-xs font-bold hover:bg-stone-50"
                         >
                           Audit Log
@@ -753,22 +855,44 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
 
               {(liveQueueSummary?.deskCounters || []).length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
-                  {(liveQueueSummary?.deskCounters || []).map((desk, i) => (
-                    <div
-                      key={desk.id || i}
-                      className="rounded-xl border border-stone-200 bg-stone-50/70 px-3 py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-stone-900 truncate">{desk.institutionName}</p>
-                        <p className="text-[11px] text-stone-500 truncate">{desk.roomNumber || "Counter"} • {desk.staffName || "Officer"}</p>
+                  {(liveQueueSummary?.deskCounters || []).map((desk, i) => {
+                    const rawLogo =
+                      desk.institutionLogo ||
+                      desk.institutionIcon ||
+                      instLogoMap[desk.institutionId] ||
+                      instLogoMap[String(desk.institutionCode || "").toUpperCase()] ||
+                      null;
+                    const logoUrl = resolveLogoUrl(rawLogo);
+                    return (
+                      <div
+                        key={desk.id || i}
+                        className="rounded-xl border border-stone-200 bg-stone-50/70 px-3 py-2.5 flex items-center justify-between gap-2.5"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {logoUrl ? (
+                            <img
+                              src={logoUrl}
+                              alt={desk.institutionName}
+                              className="w-9 h-9 rounded-lg object-cover bg-white border border-stone-200 shrink-0"
+                            />
+                          ) : (
+                            <span className="w-9 h-9 rounded-lg bg-[#294491]/10 border border-[#294491]/20 text-[#294491] font-mono text-[10px] font-black flex items-center justify-center shrink-0">
+                              {(desk.institutionCode || "MESOB").slice(0, 4)}
+                            </span>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-stone-900 truncate">{desk.institutionName}</p>
+                            <p className="text-[11px] text-stone-500 truncate">{desk.roomNumber || "Counter"} • {desk.staffName || "Officer"}</p>
+                          </div>
+                        </div>
+                        <span className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-black ${
+                          (desk.pendingCount || 0) > 0 ? "bg-[#CB9D2A] text-slate-900" : "bg-stone-200 text-stone-600"
+                        }`}>
+                          {desk.pendingCount || 0}
+                        </span>
                       </div>
-                      <span className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-black ${
-                        (desk.pendingCount || 0) > 0 ? "bg-[#CB9D2A] text-slate-900" : "bg-stone-200 text-stone-600"
-                      }`}>
-                        {desk.pendingCount || 0}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1254,88 +1378,56 @@ export default function VipTicketsManager({ currentUser, institutions = [] }) {
         </div>
       )}
 
-      {/* ─── Ticket Details Modal ─── */}
+      {/* ─── Customer-Style VIP Ticket Paper Modal (with QR Code) ─── */}
       {selectedTicketDetails && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl rounded-2xl border border-stone-200 bg-white p-6 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-stone-100 pb-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-stone-900">Ticket Details</h3>
-                  <span className="font-mono font-bold text-xs bg-stone-100 text-stone-800 px-2 py-0.5 rounded border border-stone-200">
-                    {selectedTicketDetails.reference}
-                  </span>
-                </div>
-                <p className="mt-0.5 text-xs text-stone-500">Full information for this VIP ticket.</p>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-150"
+          onClick={() => setSelectedTicketDetails(null)}
+        >
+          <div
+            className="relative w-full max-w-md my-auto rounded-3xl bg-[#0F1419] border border-[#334155] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-[#CB9D2A]" />
+                <h3 className="text-sm font-extrabold text-white tracking-wide">
+                  VIP Digital Ticket Paper
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedTicketDetails(null)}
-                className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700 transition-colors"
-                aria-label="Close ticket details"
+                className="rounded-full h-8 w-8 flex items-center justify-center bg-white/10 text-white hover:bg-white/20 transition-colors"
+                aria-label="Close ticket paper"
               >
                 ✕
               </button>
             </div>
 
-            <div className="mt-4 space-y-4 text-sm">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Citizen</p>
-                  <p className="mt-1 font-semibold text-stone-900">{selectedTicketDetails.person || "—"}</p>
-                  <p className="text-xs text-stone-600">{selectedTicketDetails.phone || "No phone"}</p>
-                  <p className="text-xs text-stone-600">{selectedTicketDetails.email || "No email"}</p>
-                </div>
-                <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500">Ticket</p>
-                  <p className="mt-1 text-xs text-stone-700"><span className="font-semibold">Issued:</span> {formatDate(selectedTicketDetails.issuedAt)}</p>
-                  <p className="text-xs text-stone-700"><span className="font-semibold">Overall Status:</span> {TICKET_STATUSES.find(({ id }) => id === selectedTicketDetails.status)?.label || selectedTicketDetails.status || "—"}</p>
-                  {selectedTicketDetails.ticketStatus && (
-                    <p className="text-xs text-stone-700"><span className="font-semibold">Queue Status:</span> {selectedTicketDetails.ticketStatus}</p>
-                  )}
-                </div>
-              </div>
+            <VipPassCard
+              ticket={toCustomerPassTicket(selectedTicketDetails)}
+              language="English"
+              isDarkMode={true}
+              showZoomToolbar={true}
+            />
 
-              <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-stone-500 mb-2">Requested Services</p>
-                <div className="space-y-2">
-                  {(selectedTicketDetails.services && selectedTicketDetails.services.length > 0
-                    ? selectedTicketDetails.services
-                    : [{ id: null, title: selectedTicketDetails.service, status: selectedTicketDetails.status }]
-                  ).map((svc, idx) => {
-                    const svcTitle = svc.title?.en || svc.title || svc.name || "VIP Service";
-                    const svcInst = svc.institution?.code || svc.institution?.name?.en || svc.institution?.name || "";
-                    const svcStatus = svc.status || "pending";
-                    return (
-                      <div key={svc.ticketServiceId || svc.id || `detail-svc-${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-3">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            {svcInst && (
-                              <span className="rounded-md bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#172c60]">
-                                {svcInst}
-                              </span>
-                            )}
-                            <span className="font-semibold text-stone-800">{svcTitle}</span>
-                          </div>
-                          {svc.completedAt && (
-                            <p className="mt-1 text-[11px] text-stone-500">Completed at: {formatDate(svc.completedAt)}</p>
-                          )}
-                        </div>
-                        <span className={`inline-flex rounded-md border px-2 py-0.5 text-xs font-bold ${STATUS_STYLES[svcStatus] || STATUS_STYLES.pending}`}>
-                          {TICKET_STATUSES.find(({ id }) => id === svcStatus)?.label || svcStatus}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-5 border-t border-stone-100 pt-3 text-right">
+            <div className="mt-4 flex items-center justify-between gap-2 pt-3 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedTicketDetails;
+                  setSelectedTicketDetails(null);
+                  viewHistory(target);
+                }}
+                className="rounded-xl border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/10 transition-colors"
+              >
+                View Audit Log
+              </button>
               <button
                 type="button"
                 onClick={() => setSelectedTicketDetails(null)}
-                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50 shadow-xs transition-colors"
+                className="rounded-xl bg-[#CB9D2A] px-4 py-2 text-xs font-black text-slate-950 hover:bg-[#b88b20] transition-colors"
               >
                 Close
               </button>

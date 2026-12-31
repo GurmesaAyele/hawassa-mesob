@@ -11,8 +11,9 @@ import {
   parseTimeToMinutes,
   saveVipSettings,
 } from "./vip-settings.service.js";
-import { matchTicketReference } from "./vip-reference.utils.js";
+import { matchTicketReference, normalizeReferenceInput, searchTicketsByReference, stripVipPrefix } from "./vip-reference.utils.js";
 import { getTodayCapacityMetrics, getTodayDateRange } from "./vip-queue.controller.js";
+import { generateVipTicketQrCode } from "../../utils/qr.js";
 
 // Allowed service-processing status transitions
 const STATUS_DB_TO_CLIENT = {
@@ -151,6 +152,7 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
             id: s.provider.id,
             code: s.provider.code,
             name: typeof s.provider.name === "object" ? s.provider.name.en || Object.values(s.provider.name)[0] : s.provider.name,
+            floorRoomNumber: s.provider.floorRoomNumber || null,
           }
         : null,
     };
@@ -196,16 +198,23 @@ export function formatAdminTicket(ticket, staffInstitutionId = null) {
   return {
     id: ticket.id,
     reference: ticket.ticketCode,
+    ticketCode: ticket.ticketCode,
     person: ticket.citizenName,
+    citizenName: ticket.citizenName,
     phone: ticket.citizenPhone,
+    citizenPhone: ticket.citizenPhone,
     email: ticket.email || null,
     service: serviceLabel,
     services: formattedServices,
     purpose: ticket.purpose || null,
     vipFee: ticket.vipFee,
     currency: ticket.currency,
+    paymentMethod: "Chapa",
+    qrCodeUrl: ticket.qrCodeUrl || (ticket.ticketCode ? generateVipTicketQrCode(ticket.ticketCode) : null),
     ticketStatus: lifecycle.effectiveTicketStatus, // Existing queue/payment status ('CONFIRMED', 'EXPIRED', etc.)
     lifecycleStatus: lifecycle.lifecycleStatus, // AVAILABLE | EXPIRED | CANCELLED | USED | PENDING
+    serviceProcessingStatus: ticket.serviceProcessingStatus || "PENDING",
+    isServed: lifecycle.lifecycleStatus === "USED" || ticket.serviceProcessingStatus === "COMPLETED",
     applicationDate: lifecycle.applicationDate,
     validityStartDate: lifecycle.validityStartDate,
     validityStartTime: lifecycle.validityStartTime,
@@ -567,35 +576,71 @@ export async function listAdminVipTickets(req, res) {
     }
 
     const rawSearch = (search || q || "").trim();
+    const refOnly = String(req.query.refOnly || "").toLowerCase() === "true";
 
-    // Run queries concurrently: tickets and total count (when searching normalized refs, scan broader page then filter accurately)
-    const [ticketsRaw, totalCountRaw] = await Promise.all([
-      prisma.vip_tickets.findMany({
+    let tickets = [];
+    let totalCount = 0;
+
+    if (rawSearch && refOnly) {
+      // Strictly reference-based search across the full database (never leaks unmatched citizen rows)
+      const qCore = stripVipPrefix(normalizeReferenceInput(rawSearch));
+      const refLookup = await searchTicketsByReference(prisma, rawSearch, {
         where,
-        take: rawSearch ? 200 : safeLimit,
-        skip: rawSearch ? 0 : skip,
-        orderBy: [
-          { createdAt: "desc" },
-          { id: "desc" },
-        ],
         include: getAdminTicketIncludes(),
-      }),
-      prisma.vip_tickets.count({ where }),
-    ]);
-
-    let tickets = ticketsRaw;
-    let totalCount = totalCountRaw;
-    if (rawSearch) {
-      const lowerSearch = rawSearch.toLowerCase();
-      const filtered = ticketsRaw.filter((t) => {
-        if (matchTicketReference(t.ticketCode, rawSearch).matched) return true;
-        if ((t.citizenName || "").toLowerCase().includes(lowerSearch)) return true;
-        if ((t.citizenPhone || "").toLowerCase().includes(lowerSearch)) return true;
-        if ((t.email || "").toLowerCase().includes(lowerSearch)) return true;
-        return false;
+        minPartialLength: 4,
       });
-      totalCount = filtered.length;
-      tickets = filtered.slice(skip, skip + safeLimit);
+
+      let matchedRows = refLookup.matches || [];
+      if (matchedRows.length === 0 && qCore.length >= 3) {
+        const broader = await prisma.vip_tickets.findMany({
+          where,
+          take: 1000,
+          orderBy: [
+            { createdAt: "desc" },
+            { id: "desc" },
+          ],
+          include: getAdminTicketIncludes(),
+        });
+        matchedRows = broader.filter((t) => {
+          const m = matchTicketReference(t.ticketCode, rawSearch);
+          if (m.matched) return true;
+          const storedCore = stripVipPrefix(normalizeReferenceInput(t.ticketCode));
+          return qCore.length >= 3 && (storedCore.includes(qCore) || storedCore.startsWith(qCore));
+        });
+      }
+
+      totalCount = matchedRows.length;
+      tickets = matchedRows.slice(skip, skip + safeLimit);
+    } else {
+      // Run queries concurrently: tickets and total count (when searching normalized refs, scan broader page then filter accurately)
+      const [ticketsRaw, totalCountRaw] = await Promise.all([
+        prisma.vip_tickets.findMany({
+          where,
+          take: rawSearch ? 500 : safeLimit,
+          skip: rawSearch ? 0 : skip,
+          orderBy: [
+            { createdAt: "desc" },
+            { id: "desc" },
+          ],
+          include: getAdminTicketIncludes(),
+        }),
+        prisma.vip_tickets.count({ where }),
+      ]);
+
+      tickets = ticketsRaw;
+      totalCount = totalCountRaw;
+      if (rawSearch) {
+        const lowerSearch = rawSearch.toLowerCase();
+        const filtered = ticketsRaw.filter((t) => {
+          if (matchTicketReference(t.ticketCode, rawSearch).matched) return true;
+          if ((t.citizenName || "").toLowerCase().includes(lowerSearch)) return true;
+          if ((t.citizenPhone || "").toLowerCase().includes(lowerSearch)) return true;
+          if ((t.email || "").toLowerCase().includes(lowerSearch)) return true;
+          return false;
+        });
+        totalCount = filtered.length;
+        tickets = filtered.slice(skip, skip + safeLimit);
+      }
     }
 
     // Compute Status Counts
