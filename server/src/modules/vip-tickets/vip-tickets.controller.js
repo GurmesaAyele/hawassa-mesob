@@ -11,6 +11,7 @@ import {
   computeTicketLifecycleDetails,
   computeTicketValidityWindow,
   enforceExpiredVipTickets,
+  ensureVipSchemaBootstrapped,
   evaluateVipSchedule,
   getEatDateTimeParts,
   getVipSettings,
@@ -468,6 +469,9 @@ export async function submitVipApplication(req, res) {
       }
     }
 
+    // Ensure new VIP columns/tables exist before querying vip_tickets
+    await ensureVipSchemaBootstrapped(prisma);
+
     // Check for an existing active application from this phone number.
 
     const phoneSuffix = normalizedPhone.slice(-9);
@@ -561,13 +565,13 @@ export async function submitVipApplication(req, res) {
     const createdTicket = await prisma.$transaction(async (tx) => {
       if (typeof tx.$executeRawUnsafe === "function") {
         await tx.$executeRawUnsafe(
-          `SELECT pg_advisory_xact_lock(hashtext('vip_reservation_' || $1));`,
-          eatToday.dateStr
+          `SELECT pg_advisory_xact_lock(hashtext($1::text));`,
+          `vip_reservation_${eatToday.dateStr}`
         );
       }
 
       if (typeof tx.vip_tickets?.count === "function") {
-        const freshSettings = await getVipSettings(tx);
+        const freshSettings = await getVipSettings(prisma);
         const confirmedOrActiveCount = await tx.vip_tickets.count({
           where: {
             OR: [

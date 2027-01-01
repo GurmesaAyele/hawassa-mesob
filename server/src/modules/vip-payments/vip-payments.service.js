@@ -812,6 +812,8 @@ export async function verifyVipPayment(reference) {
   const paymentMethod = chapaData.payment_method || chapaData.method || null;
   const qrCodeUrl = ticket.qrCodeUrl || generateVipTicketQrCode(ticket.ticketCode);
 
+  const settingsForWindow = await getVipSettings(prisma);
+
   const result = await prisma.$transaction(async (tx) => {
     // Concurrency protection: Check if another concurrent request already marked it SUCCESS
     const freshPaymentCheck = await paymentsDb.findByReference(payment.merchantReference);
@@ -843,7 +845,6 @@ export async function verifyVipPayment(reference) {
     const targetTicketStatus =
       freshTicket?.status === "PENDING" ? "CONFIRMED" : freshTicket?.status || "CONFIRMED";
 
-    const settingsForWindow = await getVipSettings(tx);
     const validityWindow = computeTicketValidityWindow(settingsForWindow, verifiedAt);
 
     const updatedTicket = await tx.vip_tickets.update({

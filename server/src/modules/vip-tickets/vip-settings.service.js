@@ -22,11 +22,95 @@ export const DEFAULT_VIP_SETTINGS = Object.freeze({
 
 // In-memory store synced with PostgreSQL vip_settings (fallback if migration not yet applied)
 let cachedSettings = { ...DEFAULT_VIP_SETTINGS };
+let schemaBootstrapPromise = null;
 
 export function _resetVipSettingsCache(overrides = null) {
   cachedSettings = overrides
     ? { ...DEFAULT_VIP_SETTINGS, ...overrides }
     : { ...DEFAULT_VIP_SETTINGS };
+}
+
+/**
+ * Idempotently ensures required VIP PWA & Gallery database schema objects exist in PostgreSQL
+ * even when deployment starts directly via `node server.js` without `prisma migrate deploy`.
+ */
+export async function ensureVipSchemaBootstrapped(client = prisma) {
+  if (
+    !client ||
+    typeof client.$executeRawUnsafe !== "function" ||
+    !process.env.DATABASE_URL
+  ) {
+    return false;
+  }
+
+  if (!schemaBootstrapPromise) {
+    schemaBootstrapPromise = (async () => {
+      const statements = [
+        `ALTER TYPE "TicketStatus" ADD VALUE IF NOT EXISTS 'EXPIRED';`,
+        `ALTER TABLE "vip_tickets" ADD COLUMN IF NOT EXISTS "validFrom" TIMESTAMP(3), ADD COLUMN IF NOT EXISTS "expiresAt" TIMESTAMP(3), ADD COLUMN IF NOT EXISTS "expiredAt" TIMESTAMP(3);`,
+        `CREATE INDEX IF NOT EXISTS "vip_tickets_expiresAt_status_idx" ON "vip_tickets"("expiresAt", "status");`,
+        `CREATE TABLE IF NOT EXISTS "vip_settings" (
+          "id" TEXT NOT NULL DEFAULT 'default',
+          "dailyQuota" INTEGER NOT NULL DEFAULT 30,
+          "openTime" TEXT NOT NULL DEFAULT '08:00',
+          "closeTime" TEXT NOT NULL DEFAULT '17:00',
+          "workingDays" INTEGER[] NOT NULL DEFAULT ARRAY[1, 2, 3, 4, 5]::INTEGER[],
+          "isOrderingEnabled" BOOLEAN NOT NULL DEFAULT true,
+          "disabledReason" TEXT,
+          "updatedById" TEXT,
+          "updatedByName" TEXT,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "vip_settings_pkey" PRIMARY KEY ("id")
+        );`,
+        `INSERT INTO "vip_settings" ("id", "dailyQuota", "openTime", "closeTime", "workingDays", "isOrderingEnabled")
+         VALUES ('default', 30, '08:00', '17:00', ARRAY[1, 2, 3, 4, 5]::INTEGER[], true)
+         ON CONFLICT ("id") DO NOTHING;`,
+        `CREATE TABLE IF NOT EXISTS "vip_phone_otps" (
+          "id" TEXT NOT NULL,
+          "normalizedPhone" TEXT NOT NULL,
+          "codeHash" TEXT NOT NULL,
+          "attempts" INTEGER NOT NULL DEFAULT 0,
+          "expiresAt" TIMESTAMP(3) NOT NULL,
+          "verifiedAt" TIMESTAMP(3),
+          "sessionTokenHash" TEXT,
+          "sessionExpiresAt" TIMESTAMP(3),
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "vip_phone_otps_pkey" PRIMARY KEY ("id")
+        );`,
+        `CREATE INDEX IF NOT EXISTS "vip_phone_otps_normalizedPhone_idx" ON "vip_phone_otps"("normalizedPhone");`,
+        `CREATE INDEX IF NOT EXISTS "vip_phone_otps_sessionTokenHash_idx" ON "vip_phone_otps"("sessionTokenHash");`,
+        `CREATE INDEX IF NOT EXISTS "vip_phone_otps_expiresAt_idx" ON "vip_phone_otps"("expiresAt");`,
+        `CREATE TABLE IF NOT EXISTS "gallery_images" (
+          "id" TEXT NOT NULL,
+          "title" JSONB,
+          "caption" JSONB,
+          "imageUrl" TEXT NOT NULL,
+          "category" TEXT NOT NULL DEFAULT 'center',
+          "displayOrder" INTEGER NOT NULL DEFAULT 0,
+          "isActive" BOOLEAN NOT NULL DEFAULT true,
+          "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT "gallery_images_pkey" PRIMARY KEY ("id")
+        );`,
+        `CREATE INDEX IF NOT EXISTS "gallery_images_isActive_displayOrder_idx" ON "gallery_images"("isActive", "displayOrder");`,
+      ];
+
+      for (const sql of statements) {
+        try {
+          await client.$executeRawUnsafe(sql);
+        } catch (err) {
+          console.warn("[vip-schema] DDL statement notice:", err?.message || err);
+        }
+      }
+      return true;
+    })().catch((err) => {
+      schemaBootstrapPromise = null;
+      console.warn("[vip-schema] bootstrap error:", err?.message || err);
+      return false;
+    });
+  }
+
+  return schemaBootstrapPromise;
 }
 
 /**
@@ -143,8 +227,16 @@ function normalizeSettingsRow(row) {
  */
 export async function getVipSettings(txOrPrisma = prisma) {
   try {
-    if (txOrPrisma.vip_settings) {
-      const existing = await txOrPrisma.vip_settings.findUnique({
+    await ensureVipSchemaBootstrapped(prisma);
+
+    // Never run speculative vip_settings lookups inside an active PostgreSQL $transaction client
+    const readClient =
+      txOrPrisma && txOrPrisma !== prisma && typeof txOrPrisma.$executeRawUnsafe === "function"
+        ? prisma
+        : txOrPrisma || prisma;
+
+    if (readClient.vip_settings) {
+      const existing = await readClient.vip_settings.findUnique({
         where: { id: "default" },
       });
       if (existing) {
@@ -152,7 +244,7 @@ export async function getVipSettings(txOrPrisma = prisma) {
         return cachedSettings;
       }
 
-      const created = await txOrPrisma.vip_settings.upsert({
+      const created = await readClient.vip_settings.upsert({
         where: { id: "default" },
         update: {},
         create: {

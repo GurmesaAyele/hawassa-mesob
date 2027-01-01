@@ -170,7 +170,7 @@ export async function getTodayCapacityMetrics(txOrPrisma = prisma) {
     }).catch(() => 0),
   ]);
 
-  const settings = await getVipSettings(txOrPrisma);
+  const settings = await getVipSettings(prisma);
   const totalCapacityConsumed = confirmedOrActiveCount + activeReservationsCount;
   const dailyCapacity = settings.dailyQuota || VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
   const placesRemaining = Math.max(0, dailyCapacity - totalCapacityConsumed);
@@ -772,11 +772,11 @@ export async function reserveCapacity(req, res) {
     const result = await prisma.$transaction(async (tx) => {
       // Serialize capacity reservation attempts for today to prevent overselling
       await tx.$executeRawUnsafe(
-        `SELECT pg_advisory_xact_lock(hashtext('vip_reservation_' || $1));`,
-        todayStr
+        `SELECT pg_advisory_xact_lock(hashtext($1::text));`,
+        `vip_reservation_${todayStr}`
       );
 
-      const freshSettings = await getVipSettings(tx);
+      const freshSettings = await getVipSettings(prisma);
       const effectiveQuota = freshSettings.dailyQuota || VIP_QUEUE_CONFIG.DAILY_VIP_CAPACITY;
 
       // Find the ticket (supports normalized reference)
@@ -1134,8 +1134,8 @@ export async function enqueueVipTicket(req, res) {
     // 3. Concurrency-protected check-in using PostgreSQL advisory lock
     const result = await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(
-        `SELECT pg_advisory_xact_lock(hashtext('vip_enqueue_' || $1));`,
-        todayStr
+        `SELECT pg_advisory_xact_lock(hashtext($1::text));`,
+        `vip_enqueue_${todayStr}`
       );
 
       const searchRes = await searchTicketsByReference(tx, cleanId, { minPartialLength: 99 });
