@@ -36,7 +36,7 @@ const VIPTicket = () => {
   const [availability, setAvailability] = useState(null);
   const [unavailablePopup, setUnavailablePopup] = useState(null);
   const autoShownClosedRef = useRef(false);
-  const [language, setLanguage] = useState('English');
+  const [language, setLanguage] = useState(() => localStorage.getItem('language') || 'English');
   const [isDesktopDark, setIsDesktopDark] = useState(() =>
     typeof document !== 'undefined' ? document.documentElement.classList.contains('dark') : true
   );
@@ -244,22 +244,7 @@ const VIPTicket = () => {
     return () => window.removeEventListener('openVipTicket', handleOpenVip);
   }, []);
 
-  // Fetch institutions when modal opens
-  useEffect(() => {
-    if (isOpen && institutions.length === 0) {
-      fetchInstitutions();
-    }
-  }, [isOpen]);
-
-  // Restore application reference from localStorage on mount
-  useEffect(() => {
-    const savedReference = localStorage.getItem('vip_application_reference');
-    if (savedReference) {
-      setApplicationReference(savedReference);
-    }
-  }, []);
-
-  const fetchInstitutions = async () => {
+  const fetchInstitutions = useCallback(async () => {
     setInstitutionsLoading(true);
     try {
       const locale = getLocaleCode(language);
@@ -301,13 +286,43 @@ const VIPTicket = () => {
       );
 
       setInstitutions(institutionsWithServices);
+
+      // Keep any open InstitutionModal or selectedServices translated into the current locale
+      setSelectedInstitution((prevInst) =>
+        prevInst ? (institutionsWithServices.find((i) => i.id === prevInst.id) || prevInst) : prevInst
+      );
+      setSelectedServices((prevSelected) =>
+        prevSelected.map((sel) => {
+          for (const inst of institutionsWithServices) {
+            const found = (inst.services || []).find((s) => s.id === sel.id);
+            if (found) {
+              return { ...found, institutionName: inst.name, institutionId: inst.id };
+            }
+          }
+          return sel;
+        })
+      );
     } catch (err) {
       console.error('Error fetching institutions:', err);
-      alert('Failed to load institutions. Please try again.');
     } finally {
       setInstitutionsLoading(false);
     }
-  };
+  }, [language]);
+
+  // Fetch and refresh institutions whenever VIP page opens or language changes
+  useEffect(() => {
+    if (isOpen) {
+      fetchInstitutions();
+    }
+  }, [isOpen, fetchInstitutions]);
+
+  // Restore application reference from localStorage on mount
+  useEffect(() => {
+    const savedReference = localStorage.getItem('vip_application_reference');
+    if (savedReference) {
+      setApplicationReference(savedReference);
+    }
+  }, []);
 
   const toggleServiceSelection = (service) => {
     if (!isServiceOpen) {

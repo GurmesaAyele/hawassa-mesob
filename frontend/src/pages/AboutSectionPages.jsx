@@ -45,17 +45,21 @@ function SectionPageShell({ kind, children }) {
   const meta = (HEADINGS[kind] && (HEADINGS[kind][language] || HEADINGS[kind].English)) || HEADINGS.gallery.English;
 
   return (
-    <div className="min-h-screen transition-colors bg-white dark:bg-[#0F1419]">
+    <div className={`min-h-screen transition-colors ${kind === "videos" ? "bg-[#0B1220]" : "bg-white dark:bg-[#0F1419]"}`}>
       <Navbar />
       <Chatbot />
       <VIPTicket />
 
-      <div className="pt-24 pb-12 px-6 bg-gradient-to-br from-[#294491] to-[#CB9D2A]">
-        <div className="max-w-7xl mx-auto text-center">
-          <h1 className="text-4xl sm:text-5xl font-bold text-white mb-3">{meta.title}</h1>
-          <p className="text-lg sm:text-xl text-white/90 max-w-3xl mx-auto">{meta.subtitle}</p>
+      {kind === "videos" ? (
+        <div className="pt-16" />
+      ) : (
+        <div className="pt-24 pb-12 px-6 bg-gradient-to-br from-[#294491] to-[#CB9D2A]">
+          <div className="max-w-7xl mx-auto text-center">
+            <h1 className="text-4xl sm:text-5xl font-bold text-white mb-3">{meta.title}</h1>
+            <p className="text-lg sm:text-xl text-white/90 max-w-3xl mx-auto">{meta.subtitle}</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {typeof children === "function" ? children(language) : children}
 

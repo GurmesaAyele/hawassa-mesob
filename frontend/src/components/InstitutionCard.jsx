@@ -83,10 +83,10 @@ const InstitutionCard = ({ institution, onClick, index = 0 }) => {
     <button
       onClick={() => onClick(institution)}
       style={{ backgroundColor }}
-      className="rounded-xl sm:rounded-2xl p-4 sm:p-5 md:p-6 shadow-lg border border-gray-200 dark:border-gray-600 hover:scale-105 hover:-translate-y-2 hover:shadow-2xl transition-all duration-300 flex flex-col items-center justify-center text-center h-56 sm:h-60 md:h-64 w-full"
+      className="rounded-xl sm:rounded-2xl p-4 sm:p-5 md:p-6 shadow-lg border border-gray-200 dark:border-gray-600 hover:scale-105 hover:-translate-y-2 hover:shadow-2xl transition-all duration-300 flex flex-col items-center justify-center text-center h-40 sm:h-60 md:h-64 w-full"
     >
       {/* Institution Logo */}
-      <div className="institution-logo-frame institution-logo-frame--card w-20 h-20 sm:w-22 sm:h-22 md:w-24 md:h-24 mb-3 sm:mb-4 bg-white rounded-lg sm:rounded-xl flex items-center justify-center p-2 sm:p-2.5 md:p-3">
+      <div className="institution-logo-frame institution-logo-frame--card w-16 h-16 sm:w-22 sm:h-22 md:w-24 md:h-24 mb-2.5 sm:mb-4 bg-white rounded-lg sm:rounded-xl flex items-center justify-center p-2 sm:p-2.5 md:p-3">
         {institution.logo ? (
           <img
             src={logoUrl}

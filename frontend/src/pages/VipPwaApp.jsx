@@ -120,6 +120,16 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
   }, [language]);
 
   useEffect(() => {
+    const onGlobalLanguageChange = (event) => {
+      if (event.detail && event.detail !== language) {
+        setLanguage(event.detail);
+      }
+    };
+    window.addEventListener("languageChange", onGlobalLanguageChange);
+    return () => window.removeEventListener("languageChange", onGlobalLanguageChange);
+  }, [language]);
+
+  useEffect(() => {
     localStorage.setItem("vip_mobile_dark_mode", String(isDark));
   }, [isDark]);
 
@@ -229,7 +239,22 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
           return { ...inst, services: inst.services || [] };
         })
       );
-      setInstitutions(hydrated.filter((i) => i.isActive !== false));
+      const activeInstitutions = hydrated.filter((i) => i.isActive !== false);
+      setInstitutions(activeInstitutions);
+      setActiveInstitution((prev) =>
+        prev ? (activeInstitutions.find((i) => i.id === prev.id) || prev) : prev
+      );
+      setSelectedServices((prevSelected) =>
+        prevSelected.map((sel) => {
+          for (const inst of activeInstitutions) {
+            const found = (inst.services || []).find((s) => s.id === sel.id);
+            if (found) {
+              return { ...found, institutionName: resolveLocalizedValue(inst.name, language) || inst.code, institutionId: inst.id };
+            }
+          }
+          return sel;
+        })
+      );
     } catch (err) {
       setInstError(err.message || t.loadError);
     } finally {
@@ -718,6 +743,7 @@ export default function VipPwaApp({ embedded = false, onClose = null, initialSer
                     onClick={() => {
                       setLanguage(opt.key);
                       setLangMenuOpen(false);
+                      window.dispatchEvent(new CustomEvent("languageChange", { detail: opt.key }));
                     }}
                     className="w-full px-3.5 py-2 text-xs font-bold flex items-center gap-2.5 hover:bg-black/5 dark:hover:bg-white/5"
                   >
