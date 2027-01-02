@@ -121,10 +121,17 @@ const VIPTicket = () => {
   const [pollingAttempts, setPollingAttempts] = useState(0);
   const maxPollingAttempts = 20; // 60 seconds (3 seconds × 20)
 
+  // Listen for close event from Navbar links when overlay is open
+  useEffect(() => {
+    const onCloseVip = () => setIsOpen(false);
+    window.addEventListener('closeVipModal', onCloseVip);
+    return () => window.removeEventListener('closeVipModal', onCloseVip);
+  }, []);
+
   // Listen for language changes
   useEffect(() => {
     const handleLanguageChange = (event) => {
-      setLanguage(event.detail);
+      if (event.detail) setLanguage(event.detail);
     };
 
     const savedLanguage = localStorage.getItem('language');
@@ -1004,7 +1011,7 @@ const VIPTicket = () => {
   // Full-Screen Desktop VIP Flow (Book Ticket & My Passes in header; Live Queue stays in top Navbar)
   return (
     <div className="fixed inset-0 z-50 bg-gray-50 dark:bg-[#0F1419] overflow-y-auto flex flex-col">
-      <Navbar />
+      <Navbar forceSolid />
 
       {/* Header Section */}
       <div className="pt-20 sm:pt-24 pb-8 sm:pb-10 px-4 sm:px-6 lg:px-8 bg-gradient-to-br from-[#294491] via-[#1E293B] to-[#CB9D2A] text-white shadow-xl relative">

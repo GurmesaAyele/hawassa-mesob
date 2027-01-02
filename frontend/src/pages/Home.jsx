@@ -1187,94 +1187,64 @@ const Home = () => {
             </div>
           )}
 
-          {/* Institutions Grid */}
+          {/* Institutions Carousel (Side < > arrows on both Mobile 3-stack and Desktop 4×2) */}
           {!institutionsLoading && !institutionsError && institutions.length > 0 && (
             <div className="relative">
-              {/* Desktop Pagination Bar */}
-              <div className="hidden sm:flex items-center justify-center mb-7 md:mb-8 px-4">
-                <button
-                  onClick={handlePrevPage}
-                  disabled={safePage === 0}
-                  className="p-2.5 md:p-3 rounded-full bg-gray-200 dark:bg-white/10 hover:bg-gray-300 dark:hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed transition-all mr-4"
-                >
-                  <svg className="w-6 h-6 text-gray-800 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                  </svg>
-                </button>
+              {totalPages > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handlePrevPage}
+                    disabled={safePage === 0}
+                    aria-label="Previous institutions"
+                    className="absolute -left-2 sm:-left-5 top-1/2 -translate-y-1/2 z-10 h-10 w-10 sm:h-11 sm:w-11 rounded-full bg-white/85 dark:bg-white/20 hover:bg-white dark:hover:bg-white/30 backdrop-blur-xs shadow-lg border border-gray-200 dark:border-white/25 flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed transition-all"
+                  >
+                    <svg className="w-5 h-5 text-slate-900 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M15 19l-7-7 7-7" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleNextPage}
+                    disabled={safePage === totalPages - 1}
+                    aria-label="Next institutions"
+                    className="absolute -right-2 sm:-right-5 top-1/2 -translate-y-1/2 z-10 h-10 w-10 sm:h-11 sm:w-11 rounded-full bg-white/85 dark:bg-white/20 hover:bg-white dark:hover:bg-white/30 backdrop-blur-xs shadow-lg border border-gray-200 dark:border-white/25 flex items-center justify-center disabled:opacity-25 disabled:cursor-not-allowed transition-all"
+                  >
+                    <svg className="w-5 h-5 text-slate-900 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M9 5l7 7-7 7" />
+                    </svg>
+                  </button>
+                </>
+              )}
 
-                <span className="text-gray-800 dark:text-white text-base">
-                  Page {safePage + 1} of {totalPages}
-                </span>
-
-                <button
-                  onClick={handleNextPage}
-                  disabled={safePage === totalPages - 1}
-                  className="p-2.5 md:p-3 rounded-full bg-gray-200 dark:bg-white/10 hover:bg-gray-300 dark:hover:bg-white/20 disabled:opacity-30 disabled:cursor-not-allowed transition-all ml-4"
-                >
-                  <svg className="w-6 h-6 text-gray-800 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 md:gap-6 px-3 sm:px-6">
+                {currentInstitutions.map((institution, idx) => (
+                  <InstitutionCard
+                    key={institution.id}
+                    institution={institution}
+                    onClick={handleInstitutionClick}
+                    index={startIndex + idx}
+                  />
+                ))}
               </div>
 
-              {/* Mobile: 3 stacked cards per slide with side < > arrows and dots; Desktop: 4×2 grid */}
-              <div className="relative">
-                {isMobileView && totalPages > 1 && (
-                  <>
+              {totalPages > 1 && (
+                <div className="flex items-center justify-center gap-2 mt-6">
+                  {Array.from({ length: totalPages }).map((_, idx) => (
                     <button
+                      key={idx}
                       type="button"
-                      onClick={handlePrevPage}
-                      disabled={safePage === 0}
-                      aria-label="Previous institutions"
-                      className="sm:hidden absolute -left-2 top-1/2 -translate-y-1/2 z-10 h-10 w-10 rounded-full bg-white/85 dark:bg-white/20 backdrop-blur-xs shadow-lg border border-gray-200 dark:border-white/20 flex items-center justify-center disabled:opacity-25"
-                    >
-                      <svg className="w-5 h-5 text-slate-900 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M15 19l-7-7 7-7" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleNextPage}
-                      disabled={safePage === totalPages - 1}
-                      aria-label="Next institutions"
-                      className="sm:hidden absolute -right-2 top-1/2 -translate-y-1/2 z-10 h-10 w-10 rounded-full bg-white/85 dark:bg-white/20 backdrop-blur-xs shadow-lg border border-gray-200 dark:border-white/20 flex items-center justify-center disabled:opacity-25"
-                    >
-                      <svg className="w-5 h-5 text-slate-900 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.4} d="M9 5l7 7-7 7" />
-                      </svg>
-                    </button>
-                  </>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 md:gap-6 px-2 sm:px-0">
-                  {currentInstitutions.map((institution, idx) => (
-                    <InstitutionCard
-                      key={institution.id}
-                      institution={institution}
-                      onClick={handleInstitutionClick}
-                      index={startIndex + idx}
+                      onClick={() => setCurrentPage(idx)}
+                      aria-label={`Page ${idx + 1}`}
+                      className={`h-2.5 rounded-full transition-all ${
+                        idx === safePage
+                          ? 'w-6 bg-blue-500'
+                          : 'w-2.5 bg-gray-400/50 dark:bg-white/25 hover:bg-gray-400'
+                      }`}
                     />
                   ))}
                 </div>
-
-                {isMobileView && totalPages > 1 && (
-                  <div className="sm:hidden flex items-center justify-center gap-2 mt-5">
-                    {Array.from({ length: totalPages }).map((_, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setCurrentPage(idx)}
-                        aria-label={`Page ${idx + 1}`}
-                        className={`h-2.5 rounded-full transition-all ${
-                          idx === safePage
-                            ? 'w-2.5 bg-blue-500'
-                            : 'w-2 bg-gray-400/50 dark:bg-white/25'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
+              )}
             </div>
           )}
         </div>
